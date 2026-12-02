@@ -8,7 +8,7 @@ import Foundation
 ///    「不出海报 / 点了放不了」的死应用；要修就得改代码 → 云构建 → 重新签名 → 重装，
 ///    一轮 40 分钟 + 一次验证码，而且 7 天后证书一过期又得再来一遍。
 ///  - 新做法：**源表放云端**（阿里云 `/ota/ios_vod_sources.json`），App 启动时静默拉一次，
-///    落盘缓存（6 小时 TTL）。源死了改云端 JSON 即可，**手机上自动生效，不重签、不发版**。
+///    落盘缓存；**每次冷启动强制回源拉取**（TTL 归零），改完云端 JSON 重启即刻生效。
 ///    包里那份硬编码清单退化为**兜底**（拉不到远端时照旧能用）。
 ///
 /// 三个区（与 App 现有三套池子一一对应）：
@@ -30,8 +30,9 @@ public final class RemoteVodSites: @unchecked Sendable {
     static let stampKey = "fc.remote.vodSites.v2.at"
     static let versionKey = "fc.remote.vodSites.v2.ver"
 
-    /// 刷新间隔：6 小时。源站寿命以天计，6 小时足够快；同时避免每次冷启动都发请求。
-    static let ttl: TimeInterval = 6 * 3600
+    /// 刷新间隔：0——每次冷启动都静默回源（后台、不阻塞首屏、失败沿用缓存）。
+    /// 伟哥要求：改完云端 JSON 后「重启就能用」，不再等 6 小时 TTL 过期。
+    static let ttl: TimeInterval = 0
 
     private struct Payload: Codable {
         struct Item: Codable {
