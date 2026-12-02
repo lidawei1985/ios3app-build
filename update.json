@@ -1,7 +1,7 @@
 {
-  "stamp": "539403398011",
-  "note": "fix(vod): \u8fdc\u7aef\u6e90\u8868\u7f13\u5b58 TTL 6h\u21920\uff0c\u6539\u4e91\u7aef JSON \u540e\u91cd\u542f\u5373\u751f\u6548",
-  "builtAt": "2026-12-02T06:02:20Z",
+  "stamp": "391887e0fb04",
+  "note": "chore(vod): \u5185\u7f6e\u515c\u5e95\u6e90\u4e09\u533a\u5404 35 \u6761\uff0812-02 \u5b9e\u6d4b S7/A31/B3\uff09",
+  "builtAt": "2026-12-02T06:43:07Z",
   "apps": {
     "xingmu": {
       "asset": "XingmuISO.ipa"
