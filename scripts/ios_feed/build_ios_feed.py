@@ -117,7 +117,11 @@ def build_mode(mode, key):
             dropped += 1
         else:
             items.append(c)
-    version = data.get("generated_at") or time.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    # 2026-12-02 修复「主视觉一个月不换」：上游采集链停摆使 generated_at 冻结在 11-01，
+    # App 端 CatalogStore.syncAll 见 version 不变就 SKIP 全量同步 → 每日轮换的 40 张海报永远上不了屏。
+    # version 追加构建日期：同日多次构建不变（不反复全量同步），跨日必变（每天拉一批新海报）。
+    _src_ver = data.get("generated_at") or time.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    version = _src_ver + "@" + time.strftime("%Y%m%d")
     total = len(items)
     log(f"转换后 {total} 条（隔离兜底剔除 {dropped}）")
 
