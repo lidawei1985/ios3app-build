@@ -40,6 +40,16 @@ public final class RemoteVodSites: @unchecked Sendable {
             let name: String
             let api: String
             let type: Int?
+            /// 云端实测档位（2026-12-13 新增）：`S` = 实测能搜到且分片能跑（活源），
+            /// 其余（`A/B/X`…）= 死源或慢源，服务器已按实测速度沉到表尾。旧表没有该字段 → nil。
+            let tier: String?
+            /// 云端实测分片速度 KB/s（可空，仅用于诊断与排序）。
+            let speedKB: Double?
+
+            enum CodingKeys: String, CodingKey {
+                case key, name, api, type, tier
+                case speedKB = "speed_kbs"
+            }
         }
         let version: String?
         let zones: [String: [Item]]
@@ -87,12 +97,25 @@ public final class RemoteVodSites: @unchecked Sendable {
         guard let p = try? JSONDecoder().decode(Payload.self, from: data) else { return }
         var built: [String: [TVBoxSite]] = [:]
         for (zone, items) in p.zones {
-            let list = items.compactMap { it -> TVBoxSite? in
+            var alive: [TVBoxSite] = []
+            var resting: [TVBoxSite] = []
+            for it in items {
                 let key = it.key.trimmingCharacters(in: .whitespacesAndNewlines)
                 let api = it.api.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !key.isEmpty, api.lowercased().hasPrefix("http") else { return nil }
-                return TVBoxSite(key: key, name: it.name, api: api, type: it.type ?? 1)
+                guard !key.isEmpty, api.lowercased().hasPrefix("http") else { continue }
+                let site = TVBoxSite(key: key, name: it.name, api: api, type: it.type ?? 1)
+                // ★ 2026-12-13 死源不进候选池（主人：「源质量很差」「以前秒播现在很卡」「详情页一直加载」）。
+                //   服务器实测 169 条底表里 63% 是死的（搜索超时 / 命中 0 / 分片拉不动），
+                //   而详情页聚合与「换源」会把池子里每一条都试一遍 —— 一条死源 = 8~12s 干等，
+                //   直接表现就是「详情页转圈、播放按钮出不来」。
+                //   云端已把实测档位写进表里（S=活源，X=死源），这里只收 S；
+                //   旧表没有 tier 字段 → 视为可用（兼容，不会因为缺字段把整区清空）。
+                let tier = (it.tier ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                if tier.isEmpty || tier == "S" { alive.append(site) } else { resting.append(site) }
             }
+            // 兜底：活源极少（云端刚测完一批全挂）时补回沉底源，绝不把整区清空成无源。
+            var list = alive
+            if list.count < 3 { list += resting }
             if !list.isEmpty { built[zone] = list }
         }
         guard !built.isEmpty else { return }

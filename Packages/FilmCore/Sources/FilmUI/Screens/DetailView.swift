@@ -673,7 +673,12 @@ public struct DetailView: View {
     private var actionButtons: some View {
         HStack(spacing: 12) {
             Button {
-                if item.isPlayable {
+                // ★ 2026-12-13（主人：「有时候详情页不显示播放按钮，一直显示加载」）：
+                //   旧判据只看 `item.isPlayable`（= 片源自带地址）。分类页进来的条目原源一死，
+                //   按钮就永久停在「正在获取播放信息…」，而**聚合出来的跨源线路明明已经就绪**
+                //   （extraSources 会一路传给播放器），却因为按钮判据被挡住而点不了。
+                //   改为「自带地址 或 聚合已拿到线路」即可播 —— 真正有地址才亮，不会空转。
+                if item.isPlayable || !extraSources.isEmpty {
                     // ★ v78.4 全链加固（主人 2026-10-05「续播从第一集开始」）：
                     //   ① 先等历史就绪（异步解码，冷启动/刚装完时可能还没落定）；
                     //   ② `resume` **恒传 true** —— 主按钮的语义就是「接着看，没看过就从头」，
@@ -709,8 +714,9 @@ public struct DetailView: View {
             .buttonStyle(.borderedProminent)
             .tint(theme.accent)
             // feed 通道 isPlayable 修复后即有地址即亮；TVBox list 条目（可回源补拉）永不灰死
-            .disabled(!item.isPlayable && !canRefreshPlay)
-            if !item.isPlayable {
+            // 2026-12-13：聚合已拿到跨源线路时同样算「有播放源」，不再因原源死而灰死。
+            .disabled(!item.isPlayable && extraSources.isEmpty && !canRefreshPlay)
+            if !item.isPlayable && extraSources.isEmpty {
                 Text(refreshingPlay ? "正在获取播放信息…" : (canRefreshPlay ? "点按重试获取播放源" : "该影片暂无可用播放源"))
                     .font(.caption2).foregroundStyle(theme.textSecondary)
             }

@@ -2467,6 +2467,11 @@ public final class PlayerViewModel: NSObject, ObservableObject {
         detachObservers()            // 旧会话观察者必须先拆，避免悬挂
         let p = AVPlayer(url: url)
         p.allowsExternalPlayback = true
+        // ★ 2026-12-13 秒播两改（主人：「以前播放都是秒播现在很卡 源质量 非常长」）：
+        //   ① 不等到"缓冲够了"才开播 —— 默认 true 会死等 CDN 回源，表现为点了半天没画面；
+        //   ② 同时旁路预热 m3u8 + 头几个分片（见 warmUpStream），播放器随后拉的是热缓存。
+        p.automaticallyWaitsToMinimizeStalling = false
+        Self.warmUpStream(url)
         // 2026-10-01 三修：显式赋值（旧写法只在 >0 时覆盖）——否则上一次遗留的
         // `pendingResume` 会在「切集从头播」时被误用，把新一集跳到旧一集的点位上。
         pendingResume = resumeSeconds > 0 ? resumeSeconds : 0
@@ -2486,6 +2491,62 @@ public final class PlayerViewModel: NSObject, ObservableObject {
         //   现在：play() 之后立刻补设一次；item 真就绪后再兜一次（见 registerObservers）。
         if rate != 1.0 { p.rate = Float(rate) }
         if reconnectTries == 0 { startedAt = Date() }   // 只有真起播算宽限，重连不算
+    }
+
+    // MARK: - 起播预热（2026-12-13）
+
+    /// 起播预热：把 m3u8 与头几个分片在**播放器拉流的同时**先拉一遍（内容丢弃）。
+    ///
+    /// 为什么必须有（12-13 云端全池实测，252 条底表 / 169 条去重）：
+    ///  - 同一分片**冷缓存**首拉 `2.58s / 207KB/s`，**热缓存**复拉 `0.09s / 6900KB/s`，差 30 倍；
+    ///  - 片源规格 `1920x1080 / 1718kbps` ≈ 需 215KB/s → 冷分片刚好卡在临界线下，
+    ///    起播必干等 CDN 回源、中途补片再卡一次（主人：「以前秒播现在很卡」的根）。
+    ///  - AVPlayer 没有"先预热再播"的开关，它拉的第一次恒为冷的那一次。
+    /// 所以：`play(line:)` 起播的同一刻旁路预热 —— m3u8 → 首个变体的 media 清单 → 前 3 个分片，
+    /// 每片只取头部 1.5MB（够触发回源 + 建立热缓存）。失败静默，绝不阻塞、不影响起播。
+    private static func warmUpStream(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        _ = Task.detached(priority: .userInitiated) {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 6
+            cfg.timeoutIntervalForResource = 12
+            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+            let session = URLSession(configuration: cfg)
+            defer { session.finishTasksAndInvalidate() }
+
+            func body(_ u: URL) async -> String? {
+                guard let (d, r) = try? await session.data(from: u),
+                      let http = r as? HTTPURLResponse, http.statusCode == 200, !d.isEmpty else { return nil }
+                return String(decoding: d, as: UTF8.self)
+            }
+            func uriLines(_ text: String) -> [String] {
+                text.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            }
+
+            guard let first = await body(url) else { return }
+            var base = url
+            var text = first
+            // master 清单 → 取第一个变体当预热档位（与 AVPlayer 默认选档同一入口）
+            if first.contains("#EXT-X-STREAM-INF"), let v = uriLines(first).first,
+               let u = URL(string: v, relativeTo: url)?.absoluteURL, let t = await body(u) {
+                base = u
+                text = t
+            }
+            let segs = uriLines(text).prefix(3).compactMap { URL(string: $0, relativeTo: base)?.absoluteURL }
+            guard !segs.isEmpty else { return }
+            await withTaskGroup(of: Void.self) { group in
+                for s in segs {
+                    group.addTask {
+                        var req = URLRequest(url: s)
+                        // 只取头部：分片通常 0.5~2MB，1.5MB 足以让 CDN 完成回源并转入热缓存
+                        req.setValue("bytes=0-1572864", forHTTPHeaderField: "Range")
+                        _ = try? await session.data(for: req)
+                    }
+                }
+            }
+        }
     }
 
     /// v69：一次起播只记一条成功样本（耗时 = 发起播放 → 首次真正 .playing）。
