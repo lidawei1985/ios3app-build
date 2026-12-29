@@ -8,6 +8,12 @@ name: build-ipa-2apps
 on:
   push:
     branches: [main]
+    # 只有 App 代码变更才出包并刷 update.json（避免 feed/脚本提交把 stamp 顶到 HEAD 而包没变）
+    paths:
+      - "Packages/**"
+      - "Apps/**"
+      - "project.yml"
+      - ".github/workflows/build-ipa.yml"
   workflow_dispatch:
 
 # 「Publish update.json」那步要 PUT `/repos/<repo>/contents/update.json`（写 gh-pages 分支）。
@@ -158,6 +164,21 @@ jobs:
             rm -rf "artifact/$scheme"
           done
           ls -la artifact
+
+      # 2026-12-29 铁律：无人值守与发版全链路必须 100% 公网自洽，本机不得作为任何辅助设备。
+      # 旧链路「Action 上传加密 artifact → 本机下载解密 → 本机发 Release latest」电脑不开机就断链。
+      # 在同一个 macOS runner 内直接发 Release latest：App UpdateChecker 与 sign-ipa.yml 都从这里取包。
+      - name: Publish Release latest (公网自洽发版，不经本机)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create latest -R "$GITHUB_REPOSITORY" --title "Latest" --notes "auto build"
+          gh release upload latest -R "$GITHUB_REPOSITORY" \
+            artifact/XingmuISO.ipa artifact/XinwuISO.ipa --clobber
+          STAMP=$(cat /tmp/build_stamp.txt)
+          echo "Release latest published in CI (no local machine): stamp=$STAMP"
 
       # 公开仓 artifact 人人可下 → 必须先加密；ART_PASS 只在 Secret 与用户本机凭据册
       - name: Encrypt IPAs (公开仓禁止明文产物)

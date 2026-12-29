@@ -290,6 +290,7 @@ def workflow_guard(work):
         ("上传的是加密产物", "artifact/*.ipa.enc" in s),
         ("不含夜航目标 YehangISO", "YehangISO" not in s),
         ("仅星幕/心屋两端", "for scheme in XingmuISO XinwuISO; do" in s),
+        ("公网自洽发版(不依赖本机)", "Publish Release latest" in s),
     ]
     bad = [n for n, ok in checks if not ok]
     if bad:

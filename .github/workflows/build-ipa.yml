@@ -167,6 +167,24 @@ jobs:
           done
           ls -la artifact
 
+      # 2026-12-29 铁律：无人值守与发版全链路必须 100% 公网自洽，本机不得作为任何辅助设备。
+      # 旧链路是「Action 上传加密 artifact → 本机下载解密 → 本机 gh release upload latest」，
+      # 电脑不开机就断链（Release latest 停在旧包、App 反复装回旧版）。
+      # 现在在同一个 macOS runner 内直接把刚编好的明文 IPA 发到 Release latest：
+      # ① 产物不经过 artifact 下载，不受国内网络影响；② App UpdateChecker 与 sign-ipa.yml 都从
+      # Release latest 取包，全链路不再需要任何本机环节。artifact 仍保持加密不动。
+      - name: Publish Release latest (公网自洽发版，不经本机)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create latest -R "$GITHUB_REPOSITORY" --title "Latest" --notes "auto build"
+          gh release upload latest -R "$GITHUB_REPOSITORY" \
+            artifact/XingmuISO.ipa artifact/XinwuISO.ipa --clobber
+          STAMP=$(cat /tmp/build_stamp.txt)
+          echo "Release latest published in CI (no local machine): stamp=$STAMP"
+
       # 公开仓 artifact 人人可下 → 必须先加密；ART_PASS 只在 Secret 与用户本机凭据册
       - name: Encrypt IPAs (公开仓禁止明文产物)
         env:
