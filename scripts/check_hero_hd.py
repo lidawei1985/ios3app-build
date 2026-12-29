@@ -49,9 +49,12 @@ HERO_ANCHORS = [
     ("let heroHD = heroBase.filter { $0.isPlayable && PosterLoader.isHighRes($0.bestPosterURL) }",
      "高清首层必须同时「能播放 + 高清」（包内高清素材 或 已知高清网络图源；"
      "少了 isPlayable 就有播不了的进门面，少了 isHighRes 就有 270px 图床进门面）"),
-    ("out.hero = take(heroRank(heroHD), 15)",
-     "★铁律（主人钦定 2026-10-04）「不是高清禁止上主视觉」：门面只收 heroHD 一层，"
-     "层内真热门优先；不足 15 张宁少不凑，严禁「有图/保底」等非高清层兜底"),
+    ("let liveHD = liveHero.filter { $0.isPlayable && PosterLoader.isHighRes($0.bestPosterURL) }",
+     "动态主视觉池（云端热榜乱序池）也必须过「能播放 + 高清」硬闸门，与包内高清同口径"),
+    ("out.hero = take(pickHero(), 15)",
+     "★铁律（主人钦定 2026-10-04/12-29）「不是高清禁止上主视觉」+「热榜里乱换」："
+     "门面只从 liveHD/包内 heroHD 两层高清可播池里取 15 张，热榜头部按会话随机打乱；"
+     "不足 15 张宁少不凑，严禁「有图/保底」等非高清层兜底"),
 ]
 
 
@@ -61,7 +64,7 @@ def check_hero_source(root):
     if not os.path.exists(p):
         return ["INV-7 找不到主视觉选片源码：%s" % p]
     src = open(p, encoding="utf-8", errors="replace").read()
-    i = src.find("let heroBase = allItems.filter")
+    i = src.find("let heroBase = usable.filter")
     j0 = src.find("out.hero = take(")
     if i < 0 or j0 < 0:
         return ["INV-7 主视觉选片区间定位失败（heroBase=%s out.hero=%s）" % (i >= 0, j0 >= 0)]

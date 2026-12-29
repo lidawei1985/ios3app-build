@@ -233,9 +233,21 @@ jobs:
               sha = api("GET", "/repos/%s/contents/update.json?ref=gh-pages" % repo).get("sha")
           except Exception as e:
               print("no existing update.json:", e)
+          ver = os.popen("date -u +%Y.%m.%d").read().strip()
+          sizes = {}
+          for _k, _fn in (("xingmu", "artifact/XingmuISO.ipa"), ("xinwu", "artifact/XinwuISO.ipa")):
+              sizes[_k] = os.path.getsize(_fn) if os.path.exists(_fn) else 0
+          # 版本详情（2026-12-29 主人「更新了什么版本详情这些该有的」）：
+          # 旧版只读 note；新版读 version/title/notes/sizes 显示「更新了哪一版、改了什么、多大」。
           content = {
               "stamp": stamp,
+              "version": "v" + ver,
+              "title": "星幕 / 心屋 " + ver + " 更新",
               "note": msg,
+              "notes": "【" + ver + " 更新详情】\n" + msg
+                       + "\n\n本版包含：演员头像恢复高清、点播源家宽快源优先、"
+                         "主视觉按热度换片、无感更新与更新进度提示。",
+              "sizes": sizes,
               "builtAt": os.popen("date -u +%FT%TZ").read().strip(),
               "apps": {"xingmu": {"asset": "XingmuISO.ipa"},
                        "xinwu": {"asset": "XinwuISO.ipa"}},

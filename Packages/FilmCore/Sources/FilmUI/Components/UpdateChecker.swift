@@ -42,6 +42,27 @@ public final class UpdateChecker: ObservableObject {
 
     @Published public private(set) var state: State = .idle
     @Published public private(set) var releaseNote = ""
+    // 2026-12-29 主人钦定「更新了什么版本详情这些该有的」「需要更新提示进度起码我能知道在更新」：
+    // 版本详情 + 可见进度，全部来自 update.json，绝不弹网页。
+    @Published public private(set) var remoteVersion = ""
+    @Published public private(set) var remoteTitle = ""
+    @Published public private(set) var remoteNotes = ""
+    @Published public private(set) var remoteSizeBytes: Int64 = 0
+    /// 更新进度阶段（供顶部更新条/设置页显示，主人随时看得到「在更新到哪一步」）。
+    public enum Progress: Equatable {
+        case idle
+        case checking
+        case selectingChannel          // 正在挑最快下载通道
+        case startingDownload          // 已唤起 LiveContainer，等待开始下载
+        case installing(percent: Double, etaSeconds: Int)  // 下载/安装中（按实测吞吐估算）
+        case done
+        case failed(String)
+    }
+    @Published public private(set) var progress: Progress = .idle
+    /// 是否显示顶部更新进度条：检测到新版 / 正在更新时自动出现，主人可手动收起。
+    @Published public var bannerVisible = false
+    private var tickerTask: Task<Void, Never>?
+    private var installStartedAt: Date?
     /// 启动即自动升级开关（默认 **开**，2026-10-10 主人钦定）。
     /// 关掉后回到旧行为：启动只静默检查，用户自己去设置页点「检查更新」。
     @Published public var autoUpdateEnabled: Bool {
@@ -91,18 +112,30 @@ public final class UpdateChecker: ObservableObject {
                 throw URLError(.cannotParseResponse)
             }
             let note = (j?["note"] as? String) ?? ""
+            let version = (j?["version"] as? String) ?? ""
+            let title = (j?["title"] as? String) ?? ""
+            let notes = (j?["notes"] as? String) ?? note
+            let sizes = j?["sizes"] as? [String: Any]
+            let key = assetName.contains("Xinwu") ? "xinwu" : "xingmu"
+            let bytes = (sizes?[key] as? NSNumber)?.int64Value ?? 0
             remoteStamp = stamp
+            remoteVersion = version
+            remoteTitle = title.isEmpty ? (version.isEmpty ? "新版本 \(stamp)" : "版本 \(version)") : title
+            remoteNotes = notes
+            remoteSizeBytes = bytes
             if stamp == localStamp {
                 state = .upToDate
+                bannerVisible = false
+                progress = .idle
                 if !silent { releaseNote = "已是最新版本（构建 \(localStamp)）。" }
             } else {
                 state = .available(remoteStamp: stamp)
-                releaseNote = note.isEmpty
-                    ? "新版本构建 \(stamp) 已发布，更新由 LiveContainer 自动完成，数据保留。"
-                    : note
-                // 2026-10-06 起：这里**不再弹任何东西**（主人钦定「更新提示彻底取消」）。
-                // state 已是 .available → 设置页「检查更新」那行显示「新构建 xxx · 点此更新」，
-                // 用户想看/想更时才进来点，属于用户主动，不是被弹窗打断。
+                releaseNote = notes
+                // 2026-12-29：主人改口「起码我能知道在更新」+「更新了什么版本详情这些该有的」：
+                // 不弹打断式弹窗，但在首页顶部显示可见的「更新进度条」（含版本号/更新详情/大小/进度），
+                // 且冷启自动更新时自动打开，主人一眼就知道在更新、更新到哪一步。
+                bannerVisible = true
+                if case .idle = progress { progress = .checking }
             }
         } catch {
             state = .idle
@@ -147,6 +180,8 @@ public final class UpdateChecker: ObservableObject {
         guard remoteStamp != nil else { return }
         let asset = assetName.isEmpty ? "XingmuISO.ipa" : assetName
         let cached = cachedMirrorPrefix
+        bannerVisible = true
+        progress = .selectingChannel
         Task { @MainActor in
             let picked = await Self.fastestDirectURL(asset: asset, cachedPrefix: cached)
             if let newPrefix = picked.winnerPrefix, newPrefix != cached {
@@ -157,12 +192,43 @@ public final class UpdateChecker: ObservableObject {
             let lc = URL(string: "\(lcScheme)://install?url=\(encoded)")
             if let lc, UIApplication.shared.canOpenURL(lc) {
                 _ = await UIApplication.shared.open(lc)
+                let size = remoteSizeBytes > 0 ? Double(remoteSizeBytes)
+                    : (asset.contains("Xinwu") ? 31_853_709 : 36_495_249)
+                startInstallTicker(totalBytes: size)
                 releaseNote = "已唤起 LiveContainer 后台下载安装，完成后自动打开新版（数据保留）。"
             } else {
                 // 绝不跳网页：只记状态，主人可去 LiveContainer 里手动导入
+                progress = .failed("未检测到 LiveContainer，无法自动安装；请在 LiveContainer 内导入更新包。")
                 releaseNote = "未检测到 LiveContainer，无法自动安装；请在 LiveContainer 内导入更新包。"
             }
         }
+    }
+
+    /// 安装进度计时（真实已等待时间 + 按国内镜像实测吞吐估算的百分比/剩余时间）。
+    /// iOS 不允许 App 读取 LiveContainer 的下载字节数，所以显示「预计」而非伪造精确值；
+    /// 加上顶部更新条的版本详情与阶段文案，主人一眼就知道"在更新、到哪一步、还要多久"。
+    private func startInstallTicker(totalBytes: Double) {
+        tickerTask?.cancel()
+        installStartedAt = Date()
+        progress = .startingDownload
+        tickerTask = Task { @MainActor in
+            let speedKB = 500.0                 // 国内镜像保守吞吐（实测 gh-proxy ~700KB/s）
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let start = self.installStartedAt else { continue }
+                let elapsed = Date().timeIntervalSince(start)
+                let done = min(totalBytes, elapsed * speedKB * 1024)
+                let pct = min(99.0, done / max(totalBytes, 1) * 100)
+                let eta = max(0, Int((totalBytes - done) / (speedKB * 1024)))
+                self.progress = .installing(percent: pct, etaSeconds: eta)
+                if pct >= 99 { break }
+            }
+        }
+    }
+
+    /// 收起顶部更新条（更新仍会在后台由 LiveContainer 完成）。
+    public func dismissBanner() {
+        bannerVisible = false
     }
 
     /// 镜像竞速：与网页端 `scripts/pages/index.html` 同一套通道。
@@ -226,21 +292,32 @@ public final class UpdateChecker: ObservableObject {
         return (rel, nil)
     }
 
-    /// 取版本信号：**阿里云 `/ver.json` 主源 → GitHub Pages `update.json` 备用**（2026-10-07）。
-    /// 两级都失败才返回 nil（silent 模式下调用方依旧静默，不打扰任何人）。
+    /// 取版本信号：**阿里云 `/ver.json` 主源 → GitHub Contents API 备用**。
+    /// 2026-12-29 P0 修复：GitHub Pages CDN 把 `update.json` 冻在 12-13 老 stamp
+    /// （分支已是新值，Pages 域名却一直返旧）→ 备用源改用 Contents API 直读 gh-pages 分支，
+    /// 无 CDN 缓存；阿里云主源也已同步改读该 API，彻底绕开 Pages CDN。
     static func fetchVersionJSON() async -> Data? {
-        let sources: [(String, Double)] = [
-            (infraBase + "/ver.json", 6),        // 国内稳定，给短超时（挂了就快速让位）
-            (pagesBase + "/update.json", 10),    // 备用：境外、时通时不通，给宽一点
+        let sources: [(String, Double, Bool)] = [
+            (infraBase + "/ver.json", 6, false),  // 国内稳定，给短超时（挂了就快速让位）
+            ("https://api.github.com/repos/\(repo)/contents/update.json?ref=gh-pages", 10, true),
         ]
-        for (url, timeout) in sources {
+        for (url, timeout, isBase64) in sources {
             guard let u = URL(string: url) else { continue }
             var req = URLRequest(url: u)
             req.timeoutInterval = timeout
             req.cachePolicy = .reloadIgnoringLocalCacheData
+            if isBase64 {
+                req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            }
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { continue }
+                if isBase64,
+                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let b64 = j["content"] as? String,
+                   let raw = Data(base64Encoded: b64.replacingOccurrences(of: "\n", with: "")) {
+                    return raw
+                }
                 return data
             } catch {
                 continue

@@ -1815,6 +1815,36 @@ private struct AboutGroupView: View {
             }
             .buttonStyle(.plain)
             hairline
+            // 2026-12-29 版本详情（主人「更新了什么版本详情这些该有的」）：
+            // 有新版就把版本号、更新说明、包大小如实列出来，点下即装、绝不弹网址。
+            if case .available = updater.state {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        if !updater.remoteVersion.isEmpty {
+                            Text("版本 \(updater.remoteVersion)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.accent)
+                        }
+                        if updater.remoteSizeBytes > 0 {
+                            Text(String(format: "%.1f MB", Double(updater.remoteSizeBytes) / 1024 / 1024))
+                                .font(.caption2)
+                                .foregroundStyle(theme.textSecondary)
+                        }
+                        Spacer()
+                        Text("点上方「点此更新」即后台安装")
+                            .font(.caption2)
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                    if !updater.remoteNotes.isEmpty {
+                        Text(updater.remoteNotes)
+                            .font(.caption2)
+                            .foregroundStyle(theme.textPrimary.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, 6)
+                hairline
+            }
             // 2026-10-10 主人钦定「启动即自动升级」：默认开，可关（关＝回到"只静默检查、手动点更新"）。
             HStack(spacing: 10) {
                 Text("启动自动更新")
@@ -1846,7 +1876,7 @@ private struct AboutGroupView: View {
         switch updater.state {
         case .checking:                    return "检查中…"
         case .upToDate:                    return "已是最新 ✓"
-        case .available(let s):            return "新构建 \(s) · 点此更新"
+        case .available(let s):            return "\(updater.remoteVersion.isEmpty ? "新构建 \(s)" : updater.remoteVersion) · 点此更新"
         case .idle:                        return updater.releaseNote.isEmpty ? "点按检查" : updater.releaseNote
         }
     }

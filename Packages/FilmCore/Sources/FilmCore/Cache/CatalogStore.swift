@@ -32,6 +32,11 @@ public final class CatalogStore: ObservableObject {
     /// 2026-09-25 演员小头像：详情页主演胶囊渲染用；空表时端上回退首字圆标。
     @Published public private(set) var personAvatars: [String: String] = [:]
     private var personAvatarsLoaded = false
+    /// 2026-12-29 首页主视觉「每日最新高清新片」池：来自 `home.json.posters`
+    /// （云端 ios-feed 每日用 TMDB 严格匹配近三年可播片 + 当日播种轮换 40 张，
+    ///  当年新片保底 24 席，海报为 1920px+ 横版原图且走国内可达反代）。
+    /// 旧版 App 忽略这个字段，只从全量目录按包内固定 25 张高清清单挑 → 首页一批海报用一辈子。
+    @Published public private(set) var heroFromHome: [FeedItem] = []
 
     public let profile: ProductProfile
     private let client: FeedClient
@@ -285,8 +290,9 @@ public final class CatalogStore: ObservableObject {
             let manifestCount = max(home.total, (home.posters?.count ?? 0))
             let mode = profile.mode
             let homeCount = home.posters?.count ?? 0
+            let homePosters = home.posters ?? []
             let (cat, led) = await Task.detached(priority: .userInitiated) {
-                FeedAdapter.buildCatalog(items: (home.pool ?? []) + (home.posters ?? []),
+                FeedAdapter.buildCatalog(items: (home.pool ?? []) + homePosters,
                                          mode: mode,
                                          manifestCount: manifestCount,
                                          homeCount: homeCount,
@@ -297,6 +303,9 @@ public final class CatalogStore: ObservableObject {
             led2.sourceCount = home.total
             catalog = cat
             ledger = led2
+            // 按云端热榜乱序保留主视觉候选池（2026-12-29：门面动态换脸，不再钉死包内 25 张）
+            let byID = Dictionary(uniqueKeysWithValues: cat.items.map { ($0.dedupId, $0) })
+            heroFromHome = homePosters.compactMap { byID[$0.dedupId] }
             phase = .ready
         } catch {
             networkOffline = true

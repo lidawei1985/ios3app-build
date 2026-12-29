@@ -230,7 +230,10 @@ def build_mode(mode, key):
                     if not pair:
                         continue
                     it, hit = pair
-                    hd = "https://image.tmdb.org/t/p/original" + hit["backdrop_path"]
+                    # 2026-12-29：image.tmdb.org 国内不可达（演员头像已全量改走此反代），
+                    # 主视觉横版原图同样必须走阿里云纯透传 /tmdb，否则端上永远加载失败。
+                    hd = ("http://120.26.233.93/tmdb?u="
+                          "https://image.tmdb.org/t/p/original" + hit["backdrop_path"])
                     it["poster"] = {"url": hd, "thumb": hd}
                     it["backdrop"] = {"url": hd, "thumb": hd}
                     it["votes"] = hit.get("vote_count") or 0
@@ -248,13 +251,27 @@ def build_mode(mode, key):
             hero_items += [x for x in more if id(x) not in seen]
             log(f"TMDB 放宽后命中: {len(hero_items)}")
 
-        hero_items.sort(key=lambda x: -(x.get("votes") or 0))
-        # 每日轮换：在热门池(votes 前 150)里按日期播种抽 40 条，
-        # 保证「都是热门高清」的同时「每天换一批面孔」，杜绝天天同一批。
+        # 2026-12-29 主人钦定主视觉口径：「不需要每日，起码要乱换一些，比如搜索最多的、
+        # 排行最好的、当月播放量最高的这个意思」+「总是最新的 2026 新电影」+「门面必须高清」。
+        # 旧口径全池按 votes 降序取前 40 → F1 那批老热片永久霸屏，首页一批海报用一辈子。
+        # 新口径：**先在热榜池（TMDB votes + 站内 hits 真热度）里划出头部**，
+        # 再按随机种子乱抽 60 张（当年新片保底 36 席，近两年热片补 24 席）——
+        # 既保证「都是排行最好/播放搜索最高」的头部片，又每次构建换一批面孔，
+        # 且 2026 新片始终占大头。App 端再从这 60 张里按会话随机抽 15 张轮播。
+        def _heat(x):
+            return (x.get("votes") or 0) + (x.get("hits") or 0) * 0.02
+        hero_items.sort(key=lambda x: -_heat(x))
         import random
-        hot = hero_items[:150]
-        day_seed = time.strftime("%Y-%m-%d") + mode
-        hero_items = random.Random(day_seed).sample(hot, 40) if len(hot) > 40 else hot
+        cur_year = time.strftime("%Y")
+        cur_hot = [x for x in hero_items if str(x.get("year") or "") == cur_year][:120]
+        old_hot = [x for x in hero_items if str(x.get("year") or "") != cur_year][:120]
+        rng = random.Random()
+        n_cur = min(36, len(cur_hot))
+        picked = rng.sample(cur_hot, n_cur)
+        picked_ids = {id(x) for x in picked}
+        rest = old_hot + [x for x in cur_hot if id(x) not in picked_ids]
+        picked += rng.sample(rest, min(60 - len(picked), len(rest)))
+        hero_items = picked
     else:
         log("!! 无 TMDB_API_KEY，主视觉退化为 head 前 40")
 

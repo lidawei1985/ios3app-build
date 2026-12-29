@@ -50,6 +50,10 @@ public struct SiteBrowseView: View {
     @State private var searchTask: Task<Void, Never>?
     /// 空态自动重试护栏：同一「源+分类」只自动重试一次（35包，防死循环转圈）
     @State private var autoRetryKey = ""
+    /// 2026-12-29 主人报「每次打开都会先显示空源页、必须换个源才能进海报墙」：
+    /// 死源不再停等主人手点，按健康排序自动跳过最多 3 个候选源，直接落到有内容的海报墙。
+    @State private var autoFallbackCount = 0
+    @State private var autoFallbackExhausted = false
 
     /// 2026-10-03「内置源加载加速」根修：这里原来是 `{ TVBoxSiteClient(site: site) }` ——
     /// **计算属性**，每读一次就新建一个客户端（而每个客户端会建 2 个 URLSession）。
@@ -157,11 +161,25 @@ public struct SiteBrowseView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showSourcePicker) { sourcePicker }
         .task {
-            rememberLastSite()   // TVBox「首页站源 / 下次进入」语义：记住上次浏览的源
             await bootstrap()
+            // 只记住真正有内容的源（2026-12-29：死源不进「继续浏览」，避免每次先撞空页）
+            if !items.isEmpty { rememberLastSite() }
         }
     }
 
+    /// 死源自动跳过：按健康排序挑下一个可用源，最多自动试 3 个。
+    private func autoFallbackOnce() {
+        let pool = allSites.filter {
+            $0.id != site.id && SourceHealth.shared.sortKey($0.key) == 0
+        }
+        guard autoFallbackCount < min(3, pool.count) else {
+            autoFallbackExhausted = true
+            return
+        }
+        let next = pool[autoFallbackCount]
+        autoFallbackCount += 1
+        switchSite(next)
+    }
 
     /// 记录本次浏览的源，设置页「上次浏览」一键直达。
     private func rememberLastSite() {
@@ -625,8 +643,17 @@ public struct SiteBrowseView: View {
                         if selectedCategory != nil { selectedCategory = nil; await reload() }
                         else { await bootstrap() }
                     }
+                } else if !autoFallbackExhausted {
+                    // 2026-12-29：死源自动跳过，不把「该源暂时没有内容」甩给主人先点一次
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("\(site.name) 暂无内容，正在自动切换可用源…")
+                            .font(.caption).foregroundStyle(theme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 360)
+                    .task { autoFallbackOnce() }
                 } else {
-                    // 重试后仍空 = 该源确实没内容：按红线不出分类空态文案，改为引导换源
+                    // 连续 3 个健康候选全空才显示空态，保留手动换源入口
                     VStack(spacing: 12) {
                         EmptyStateView(icon: "exclamationmark.triangle", title: "该源暂时没有内容",
                                        subtitle: "换一条线路，或稍后再试")

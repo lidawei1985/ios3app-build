@@ -23,6 +23,7 @@ public struct MainTabView: View {
     @EnvironmentObject private var store: CatalogStore
     @EnvironmentObject private var library: UserLibrary
     @StateObject private var detailRouter = DetailRouter()
+    @ObservedObject private var updater = UpdateChecker.shared
     @Environment(\.filmTheme) private var theme
     @State private var selection = 0
     /// 外观档位（跟随系统 / 深色 / 浅色）—— 2026-09-22 起不再锁死深色
@@ -71,6 +72,9 @@ public struct MainTabView: View {
             .tag(4)
         }
         .tint(theme.accent)
+        // 2026-12-29 主人钦定「起码能知道在更新」+「更新了什么版本详情这些该有的」：
+        // 顶部更新进度条（版本/更新详情/大小/阶段/预计剩余），不弹窗、不跳网址。
+        .overlay(alignment: .top) { UpdateProgressBanner() }
         .sheet(item: $detailRouter.item) { item in
             detailCardContent(item: item, router: detailRouter)
         }
@@ -478,6 +482,7 @@ public struct HomeView: View {
     private func rebuildShelves() async {
         let items = store.catalog.items
         let cats = store.catalog.categories
+        let liveHero = store.heroFromHome
         let mode = TVBoxConfigStore.currentProductMode()
         // 2026-10-11 护栏换代判据的三个输入（主线程取快照，传值进后台任务）：
         // 目录数据版本 + 台账源数（判断「这是不是全量级目录」，home.json 首屏池只有 500 条）
@@ -499,7 +504,8 @@ public struct HomeView: View {
             // 有了这个标记，黑匣子里那条「卡 Nms」能直接对上责任重活，不必再靠推测。
             HeavyWork.begin("货架计算")
             defer { HeavyWork.end() }
-            var (s, perf) = Self.computeShelves(items: items, categories: cats, mode: mode)
+            var (s, perf) = Self.computeShelves(items: items, categories: cats, mode: mode,
+                                                liveHero: liveHero)
             s.feedVer = feedVer
             // v76：货架计算耗时进黑匣子（items 规模 × 计算时长，判断是否需要再瘦身）
             // v76.3：追加**排名 + 头一部片名** —— 性能优化后要能一眼核对「片子有没有变」，
@@ -554,7 +560,8 @@ public struct HomeView: View {
     /// v76.4：返回值多带一份**分段耗时签名**（进黑匣子用，判断剩余卡顿到底花在哪段）。
     private static func computeShelves(items allItems: [FeedItem],
                                        categories allCats: [FeedCategoryStat],
-                                       mode: String) -> (HomeShelves, String) {
+                                       mode: String,
+                                       liveHero: [FeedItem] = []) -> (HomeShelves, String) {
         var out = HomeShelves()
         out.n = allItems.count          // v77：把「产出本结果的目录规模」一起带出去（用于护栏）
         out.mode = mode
@@ -617,8 +624,42 @@ public struct HomeView: View {
             ranked += pool.sorted { HomePolicy.effectiveYear($0, cur: cur) > HomePolicy.effectiveYear($1, cur: cur) }
             return ranked
         }
+        // 2026-12-29 主人钦定主视觉口径：「一直没变换过，不需要每日，起码要乱换一些，
+        // 比如搜索最多的、排行最好的、当月播放量最高的这个意思」+「总是最新的新电影」+
+        // 「主视觉门面必须高清，不是高清禁止上主视觉」。
+        // 旧实现只从包内 25 张固定高清清单按 votes 取前 15 → F1 那批永久霸屏。
+        // 新实现：以云端 `home.json.posters`（每日热榜乱序池，当年新片占大头、TMDB 实测
+        // 1920px+ 横版原图）为候选，同样过「能播 + 高清」硬闸门；按真热度
+        // （votes 评分人数 + hits 站内点击 + rating）取热榜头部 40，再**按会话随机打乱**
+        // 抽 15 张 → 「排行最好/搜索最多里乱换」，每次冷启都换一批，且绝不放低质量图。
+        func heroHeat(_ it: FeedItem) -> Double {
+            Double(it.votes ?? 0) + Double(it.hits ?? 0) * 0.02 + Double(it.rating ?? 0) * 500
+        }
+        func pickHero() -> [FeedItem] {
+            let liveHD = liveHero.filter { $0.isPlayable && PosterLoader.isHighRes($0.bestPosterURL) }
+            let byHeat = liveHD.sorted { heroHeat($0) > heroHeat($1) }
+            let year = HomePolicy.currentYear()
+            let newHot = byHeat.filter { HomePolicy.effectiveYear($0, cur: year) >= year }
+            let prevHot = byHeat.filter { HomePolicy.effectiveYear($0, cur: year) < year }
+            // 始终有新片：当年高热度新片保底 10 席（热榜头部里随机换脸，不钉死同一批）；
+            // 其余 5 席由近两年热榜补齐。第一帧恒为「当年热度最高的新片」——
+            // 一打开首页就知道最新最热的新片新剧在播什么。
+            var newPicked = Array(newHot.prefix(30))
+            newPicked.shuffle()
+            var picked = Array(newPicked.prefix(10))
+            var prevPicked = Array(prevHot.prefix(24))
+            prevPicked.shuffle()
+            picked += prevPicked
+            // 动态池不足 15 张才回退包内固定高清池（同样只收高清可播，绝不用糊图凑数）
+            if picked.count < 15 { picked += heroRank(heroHD) }
+            if let topNew = newHot.first, picked.contains(where: { $0.dedupId == topNew.dedupId }) {
+                picked.removeAll { $0.dedupId == topNew.dedupId }
+                picked.insert(topNew, at: 0)
+            }
+            return picked
+        }
         // 只有高清有资格上门面；不足 15 张宁少不凑
-        out.hero = take(heroRank(heroHD), 15)
+        out.hero = take(pickHero(), 15)
         let perfT2 = Date()
 
         // 主题货架：名字与口径由 HomePolicy 定义；不足最小条数不成排（避免空排）
@@ -718,6 +759,30 @@ struct HeroSlide: View {
         }
         .frame(height: height)
         .clipped()
+        // 2026-12-29 主人钦定「始终有新片在主视觉，一打开就知道哪个是新片新剧」：
+        // 当年新片/新剧加醒目角标，一眼分辨新旧，不必靠记年份。
+        .overlay(alignment: .topLeading) {
+            if isNewRelease {
+                Text(newBadgeText)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(theme.accent)
+                    .clipShape(Capsule())
+                    .padding(.leading, 16).padding(.top, 12)
+                    .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
+            }
+        }
+    }
+
+    private var isNewRelease: Bool {
+        let year = HomePolicy.currentYear()
+        return HomePolicy.effectiveYear(item, cur: year) >= year
+    }
+
+    private var newBadgeText: String {
+        let year = HomePolicy.currentYear()
+        return "\(year) \(item.contentType == "tv" ? "新剧" : "新片")"
     }
 
     // MARK: 图层
