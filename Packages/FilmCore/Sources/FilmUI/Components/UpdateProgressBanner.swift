@@ -14,8 +14,9 @@ struct UpdateProgressBanner: View {
     @State private var expanded = false
 
     var body: some View {
-        guard updater.bannerVisible else { return nil }
-        VStack(alignment: .leading, spacing: 8) {
+        Group {
+            if updater.bannerVisible {
+                VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle.fill")
                     .foregroundStyle(theme.accent)
@@ -99,6 +100,8 @@ struct UpdateProgressBanner: View {
         .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
         .transition(.move(edge: .top).combined(with: .opacity))
         .animation(.easeOut(duration: 0.25), value: updater.bannerVisible)
+            }
+        }
     }
 
     private var fraction: Double {
