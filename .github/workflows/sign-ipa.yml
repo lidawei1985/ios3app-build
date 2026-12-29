@@ -32,7 +32,7 @@ jobs:
 
       - name: 依赖
         run: |
-          python3 -m pip install --quiet pyjwt cryptography requests
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography requests
           gem install fastlane --no-document || sudo gem install fastlane --no-document
 
       - name: 准备 API 密钥文件（必须排在 sigh 之前，否则 fastlane 读不到）

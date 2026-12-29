@@ -783,7 +783,14 @@ public struct DetailView: View {
         @Environment(\.filmTheme) private var theme
         var body: some View {
             Group {
-                if let s = urlString, !s.isEmpty, let url = URL(string: s) {
+                // 2026-12-29 头像国内不可达根修：persons.json / 内嵌快照的历史条目仍可能是
+                // image.tmdb.org 直链（国内 HTTP/HTTPS 均超时）→ 统一改走自家阿里云 /tmdb
+                // 纯透传反代（服务器实测可达，白名单已含 image.tmdb.org）。已是反代的地址不重复包。
+                let raw = urlString ?? ""
+                let effective = raw.contains("image.tmdb.org/t/p/") && !raw.contains("/tmdb?u=")
+                    ? "http://120.26.233.93/tmdb?u=" + raw
+                    : raw
+                if !effective.isEmpty, let url = URL(string: effective) {
                     AsyncImage(url: url) { phase in
                         switch phase {
                         case .success(let img):
