@@ -1798,12 +1798,17 @@ private struct AboutGroupView: View {
             hairline
             aboutRow(k: "版本 / 构建", v: AppBuildInfo.displayMark)
             hairline
-            // 2026-10-01 主人钦定「自动更新」：手动检查入口；有新版时整行变成"点此更新"
+            // 2026-12-29 主人钦定「无感更新 + 更新提示点下就安」：
+            // 有新版 → 一点立即唤起 LC 后台下载安装；没查出新版 → 检查后若有新版也直接装，
+            // 不弹网址、不要求点第二次。
             Button {
                 if case .available = updater.state {
                     updater.installLatest()
                 } else {
-                    Task { await updater.check(silent: false) }
+                    Task {
+                        await updater.check(silent: false)
+                        if case .available = updater.state { updater.installLatest() }
+                    }
                 }
             } label: {
                 aboutRow(k: "检查更新", v: updateStatusText)

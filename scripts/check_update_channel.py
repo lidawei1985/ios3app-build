@@ -50,8 +50,20 @@ check("UpdateChecker 有镜像竞速 fastestDirectURL", uc, r"func fastestDirect
 check("镜像竞速覆盖 gh-proxy / ghproxy.net / ghfast 三通道",
       uc, r"gh-proxy\.com[\s\S]*ghproxy\.net[\s\S]*ghfast\.top", "UpdateChecker.swift")
 check("竞速探测用 Range 小请求（不整包下载）", uc, r"bytes=0-1023", "UpdateChecker.swift")
-check("LC 没装时兜底开 pages 指南页（pagesBase），不许再开 github.com Release 页",
-      uc, r"pagesBase \+ \"/\"", "UpdateChecker.swift")
+# 2026-12-29 主人钦定「不要在出什么网址了！点下就自动后台下载安装」：
+# 旧门禁要求 LC 不可用时跳 pages 指南页，现改为**禁止任何网页兜底**。
+if re.search(r'pagesBase\s*\+\s*"/"|UIApplication\.shared\.open\(web\)|releases/tag/', uc):
+    fails.append("[FAIL] UpdateChecker 仍残留网页兜底（pagesBase/网址），"
+                 "主人已钦定绝不弹网址，只能走 livecontainer://install")
+if re.search(r"canOpenURL\(lc\)", uc) is None:
+    fails.append("[FAIL] UpdateChecker 缺少 canOpenURL(lc) 判据")
+if re.search(r'AppStorage\("filmcore\.fastestMirrorPrefix', uc) is None:
+    fails.append("[FAIL] UpdateChecker 未记忆最快镜像前缀（点下秒响应）")
+if re.search(r"autoUpdateOnLaunch\(\)", uc) is None:
+    fails.append("[FAIL] UpdateChecker 缺少启动无感自动更新 autoUpdateOnLaunch()")
+for entry in ("Apps/Xingmu/XingmuApp.swift", "Apps/Xinwu/XinwuApp.swift"):
+    if "await UpdateChecker.shared.autoUpdateOnLaunch()" not in load(entry):
+        fails.append(f"[FAIL] {entry} 未接线启动无感更新")
 if re.search(r"releases/tag/", uc):
     fails.append("[FAIL] UpdateChecker 仍残留 github.com releases/tag 兜底（国内打不开）")
 
@@ -72,10 +84,10 @@ else:
         fails.append(f"[FAIL] 竞速候选应为 3 个镜像站，实际 {len(_urls)} 个：{_urls}")
     if "gh-proxy.com" not in _body or "ghproxy.net" not in _body or "ghfast.top" not in _body:
         fails.append("[FAIL] 竞速候选缺少三个镜像站之一（gh-proxy.com / ghproxy.net / ghfast.top）")
-if not re.search(r"if let fastest \{ return fastest \}", uc):
-    fails.append("[FAIL] 竞速命中后未直接返回最快通道（应 `if let fastest { return fastest }`）")
-if not re.search(r"return rel\b", uc):
-    fails.append("[FAIL] 兜底阶梯末端未回官方直链（应 `return rel`，永不返回 nil）")
+if not re.search(r"return \(url, prefix\)", uc):
+    fails.append("[FAIL] 竞速命中后未直接返回最快通道（应 `return (url, prefix)`）")
+if not re.search(r"return \(rel, nil\)", uc):
+    fails.append("[FAIL] 兜底阶梯末端未回官方直链（应 `return (rel, nil)`，永不返回 nil）")
 
 # ②c 2026-10-07 新增：阿里云「版本信号 + 字节中转」接入判据
 check("版本信号有阿里云主源 infraBase",

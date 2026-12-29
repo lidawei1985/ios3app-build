@@ -50,6 +50,10 @@ public final class UpdateChecker: ObservableObject {
     private static let autoUpdateKey = "filmcore.autoUpdateOnLaunch"
     /// 每次进程内只自动触发一次（冷启动跳一次 LC 即可，避免同一会话反复跳）。
     private var autoInstallTriggered = false
+    /// 记住上次竞速胜出的镜像前缀（如 `https://gh-proxy.com/`）：
+    /// 下次点更新 / 冷启动自动更新时**立刻**用它唤起 LiveContainer，不再先卡 8 秒测速
+    /// （主人 2026-12-29：「点下就自动后台下载安装，不要网址、不要点了没反应」）。
+    @AppStorage("filmcore.fastestMirrorPrefix.v1") private var cachedMirrorPrefix = ""
     // 2026-10-06 主人钦定「更新的那个提示彻底取消」→ 全流程零弹窗：
     // 启动静默检查只记 state（设置页那行仍会变成「新构建 xxx · 点此更新」），不再打扰任何人。
 
@@ -136,23 +140,27 @@ public final class UpdateChecker: ObservableObject {
     /// ② 心屋必须走 `livecontainer2`（第二容器实例），旧代码两个 App 都硬编码 `livecontainer`；
     /// ③ 裸 GitHub 直链在国内手机网络经常超时（网页端 2026-10-01 实测并做了镜像竞速），
     ///    App 内也照做：先竞速选最快可达通道，再交给 LC 下载。
-    /// LC 没装时兜底开 **Pages 安装指南页**（pages 域名手机可达；
-    /// GitHub.com 的 Release 页在国内基本打不开，旧兜底等于没兜底）。
+    /// 2026-12-29 主人钦定：「不要在出什么网址了！点下就自动后台下载安装更新」。
+    /// 因此**彻底删除 Pages 网页兜底** —— 任何情况下都不打开浏览器/网址；
+    /// 只用 `livecontainer://install?url=` 唤起 LC 后台下载并覆盖安装（保留数据）。
     public func installLatest() {
         guard remoteStamp != nil else { return }
         let asset = assetName.isEmpty ? "XingmuISO.ipa" : assetName
+        let cached = cachedMirrorPrefix
         Task { @MainActor in
-            let direct = await Self.fastestDirectURL(asset: asset)
-            let encoded = direct.absoluteString
-                .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? direct.absoluteString
+            let picked = await Self.fastestDirectURL(asset: asset, cachedPrefix: cached)
+            if let newPrefix = picked.winnerPrefix, newPrefix != cached {
+                cachedMirrorPrefix = newPrefix
+            }
+            let encoded = picked.url.absoluteString
+                .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? picked.url.absoluteString
             let lc = URL(string: "\(lcScheme)://install?url=\(encoded)")
             if let lc, UIApplication.shared.canOpenURL(lc) {
                 _ = await UIApplication.shared.open(lc)
+                releaseNote = "已唤起 LiveContainer 后台下载安装，完成后自动打开新版（数据保留）。"
             } else {
-                // 没装 LC（或容器 scheme 未声明）：开安装指南页，页面自带镜像竞速与一键导入
-                if let web = URL(string: Self.pagesBase + "/") {
-                    _ = await UIApplication.shared.open(web)
-                }
+                // 绝不跳网页：只记状态，主人可去 LiveContainer 里手动导入
+                releaseNote = "未检测到 LiveContainer，无法自动安装；请在 LiveContainer 内导入更新包。"
             }
         }
     }
@@ -178,8 +186,15 @@ public final class UpdateChecker: ObservableObject {
     /// **Range 512KB 真实吞吐**计时，选出来的才是真快的那条。
     /// 本机实测（512KB）：gh-proxy.com 298KB/s ≫ ghproxy.net 57 ≫ ghfast.top 35
     /// ≫ 阿里云 /dl 21 ≫ 官方直链≈0。其余候选镜像（ghproxy.cc / llkk / moeyy / ghp.ci 等）本次全挂，不入池。
-    static func fastestDirectURL(asset: String) async -> URL {
+    /// 返回值带 `winnerPrefix` 供调用方记忆，下次直达、点下秒响应。
+    static func fastestDirectURL(asset: String, cachedPrefix: String = "") async -> (url: URL, winnerPrefix: String?) {
         let rel = URL(string: "https://github.com/\(repo)/releases/download/\(releaseTag)/\(asset)")!
+        // ⓪ 上次赢家直达（2.5s 快速探活）：命中就立刻唤起 LC，不再让用户等 8 秒竞速
+        if !cachedPrefix.isEmpty,
+           let u = URL(string: cachedPrefix + rel.absoluteString),
+           await Self.probe(u, timeout: 2.5) != nil {
+            return (u, cachedPrefix)
+        }
         // ⛔ 这里**绝不能**再放 ""（官方直链）：首字节快、吞吐极慢，会把竞速带沟里。
         let mirrors: [String] = [
             "https://gh-proxy.com/",
@@ -187,28 +202,28 @@ public final class UpdateChecker: ObservableObject {
             "https://ghfast.top/",
         ]
         // 竞速判据 = 真实吞吐（KB/s），取最大者。
-        let fastest = await withTaskGroup(of: (URL?, Double).self) { group in
+        let fastest = await withTaskGroup(of: (String?, URL?, Double).self) { group in
             for p in mirrors {
                 group.addTask {
-                    guard let u = URL(string: p + rel.absoluteString) else { return (nil, 0) }
-                    guard let kbps = await Self.probeThroughput(u) else { return (nil, 0) }
-                    return (u, kbps)
+                    guard let u = URL(string: p + rel.absoluteString) else { return (nil, nil, 0) }
+                    guard let kbps = await Self.probeThroughput(u) else { return (nil, nil, 0) }
+                    return (p, u, kbps)
                 }
             }
-            var best: (URL, Double)? = nil
+            var best: (String, URL, Double)? = nil
             for await r in group {
-                if let u = r.0, best == nil || r.1 > best!.1 { best = (u, r.1) }
+                if let p = r.0, let u = r.1, best == nil || r.2 > best!.2 { best = (p, u, r.2) }
             }
-            return best?.0
+            return best.map { ($0.0, $0.1, $0.2) } ?? (nil, nil, 0)
         }
-        if let fastest { return fastest }
+        if let prefix = fastest.0, let url = fastest.1 { return (url, prefix) }
         // ② 三镜像全挂 → 阿里云字节中转兜底。实测 54 KB/s：比镜像慢 16 倍，所以**不进竞速**
         //    （进去只会拖后腿），但它比官方直链快约 130 倍 —— 走投无路时值这一跳。
         if let infra = URL(string: "\(Self.infraBase)/dl/\(asset)"), await Self.probe(infra) != nil {
-            return infra
+            return (infra, nil)
         }
         // ③ 最后才回官方直链：慢到基本等于失败，但**永不返回 nil**（调用方不必处理空值）。
-        return rel
+        return (rel, nil)
     }
 
     /// 取版本信号：**阿里云 `/ver.json` 主源 → GitHub Pages `update.json` 备用**（2026-10-07）。
@@ -238,9 +253,9 @@ public final class UpdateChecker: ObservableObject {
     /// 竞速与兜底阶梯共用同一套判据（2026-10-07 抽出，避免两处判据各自漂移）。
     /// `nonisolated`：本类带 `@MainActor`，而竞速用的是 `@Sendable` 的 task group 闭包
     /// （非隔离上下文）——不标的话这里过不了隔离检查。纯网络 IO，不碰任何隔离状态。
-    nonisolated static func probe(_ url: URL) async -> Double? {
+    nonisolated static func probe(_ url: URL, timeout: Double = 6) async -> Double? {
         var req = URLRequest(url: url)
-        req.timeoutInterval = 6
+        req.timeoutInterval = timeout
         req.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
         let t0 = Date()
         do {
