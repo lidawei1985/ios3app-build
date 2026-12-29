@@ -2484,8 +2484,12 @@ public final class PlayerViewModel: NSObject, ObservableObject {
                                       completion: @escaping (URL, [String: String]) -> Void) {
         let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         var headers = ["User-Agent": ua]
-        if let host = url.host { headers["Referer"] = "https://" + host + "/" }
-        guard url.path.lowercased().contains("/share/") else {
+        let isShare = url.path.lowercased().contains("/share/")
+        if let host = url.host {
+            // 分享页线路的 WAF 认页面级 Referer（实测：根路径/裸请求 403，分享页 URL 才放行）
+            headers["Referer"] = isShare ? url.absoluteString : "https://" + host + "/"
+        }
+        guard isShare else {
             completion(url, headers)
             return
         }
