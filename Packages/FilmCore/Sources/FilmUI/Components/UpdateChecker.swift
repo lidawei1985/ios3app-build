@@ -181,6 +181,14 @@ public final class UpdateChecker: ObservableObject {
         let asset = assetName.isEmpty ? "XingmuISO.ipa" : assetName
         let cached = cachedMirrorPrefix
         bannerVisible = true
+        // 2026-12-29 真机铁证：直签装机的手机里没有 LiveContainer，
+        // `livecontainer://install?url=` 永远打不开。此时不许先跑镜像竞速、
+        // 更不许起一个假装"下载中 xx%"的计时器糊弄人 —— 直接给真实状态。
+        guard canOpenInstaller() else {
+            progress = .failed("本机未装 LiveContainer / 自动签容器，无法在 App 内自动更新；请先用一次性装好的 SideStore + LiveContainer 环境（之后无需插电脑）。")
+            releaseNote = "未检测到 LiveContainer / SideStore 自动签环境。"
+            return
+        }
         progress = .selectingChannel
         Task { @MainActor in
             let picked = await Self.fastestDirectURL(asset: asset, cachedPrefix: cached)

@@ -82,14 +82,32 @@ public struct FeedItem: Codable, Identifiable, Hashable {
                  qualityScore: qualityScore, rating: rating, votes: votes, hits: hits,
                  origin: origin, play: play)
     }
-    /// 播放地址候选：默认线路优先，其后全部线路。iOS 端只消费，不改写。
+    /// 播放地址候选：可直播的 m3u8/mp4 优先，`/share/` HTML 分享页沉底。
+    ///
+    /// 2026-12-29 自有片库 P0 根修（实测 24 条默认线路里 12 条是 `/share/<hash>`
+    /// 的 HTML 页面，AVPlayer 直接吃 HTML 必失败，于是要挨个超时试线路，
+    /// 观感就是「自有片库播不出来、还没有内置源快」）：
+    /// 默认线路若不是视频直链，绝不排第一；把 lines 里的真 m3u8 提到最前，
+    /// `/share/` 保留在队尾（播放器起播前会实时解析成带 sign 的真实 m3u8）。
     public var playCandidates: [URL] {
-        var urls: [URL] = []
-        if let d = play?.defaultURL, let u = URL(string: d) { urls.append(u) }
-        for line in play?.lines ?? [] {
-            if let u = URL(string: line.url), !urls.contains(u) { urls.append(u) }
+        func isDirectStream(_ s: String) -> Bool {
+            guard let u = URL(string: s) else { return false }
+            let p = u.path.lowercased()
+            if p.contains("/share/") { return false }
+            return p.hasSuffix(".m3u8") || p.hasSuffix(".mp4") || p.hasSuffix(".m4v")
         }
-        return urls
+        var direct: [URL] = []
+        var others: [URL] = []
+        func append(_ s: String) {
+            guard let u = URL(string: s) else { return }
+            let list = isDirectStream(s) ? direct : others
+            if !direct.contains(u) && !others.contains(u) {
+                if isDirectStream(s) { direct.append(u) } else { others.append(u) }
+            }
+        }
+        if let d = play?.defaultURL { append(d) }
+        for line in play?.lines ?? [] { append(line.url) }
+        return direct + others
     }
 }
 

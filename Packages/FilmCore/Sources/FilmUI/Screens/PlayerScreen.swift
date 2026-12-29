@@ -2015,6 +2015,8 @@ public final class PlayerViewModel: NSObject, ObservableObject {
     private var lastRecorded = 0.0
     private var lastProgressSeconds = 0.0
     private var lastProgressAt = Date()
+    /// 起播代次令牌：`/share/` 分享页异步解析期间若用户切了线路，旧解析回调必须丢弃
+    private var playToken: UInt64 = 0
     private var autoSwitchCount = 0
     private var reconnectTries = 0        // 46包：同线路原地重连计数（网络抖动不直接判死）
     private var userPaused = false        // 46包：用户主动暂停时看门狗不生效（暂停≠卡死）
@@ -2465,13 +2467,62 @@ public final class PlayerViewModel: NSObject, ObservableObject {
         switchingLine = false
         player?.pause()
         detachObservers()            // 旧会话观察者必须先拆，避免悬挂
-        let p = AVPlayer(url: url)
+        playToken &+= 1
+        let token = playToken
+        // 2026-12-29 自有片库 P0 根修：
+        // ① `/share/<hash>` 是 HTML 分享页，页内 `const url = "...m3u8?sign=..."` 才是真流；
+        // ② 部分自有线路 WAF 校验浏览器 UA / 同源 Referer，裸 AVPlayer 请求会被 403。
+        // 起播前统一解析 + 注入请求头（仅 /share/ 才发一次轻量 HTML 请求，直链零开销）。
+        Self.prepareStream(url) { [weak self] resolved, headers in
+            guard let self, token == self.playToken else { return }
+            self.attachPlayer(resolved: resolved, headers: headers)
+        }
+    }
+
+    /// 把 `/share/` 分享页解析成真实 m3u8，并为 AVPlayer 准备浏览器请求头。
+    private static func prepareStream(_ url: URL,
+                                      completion: @escaping (URL, [String: String]) -> Void) {
+        let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        var headers = ["User-Agent": ua]
+        if let host = url.host { headers["Referer"] = "https://" + host + "/" }
+        guard url.path.lowercased().contains("/share/") else {
+            completion(url, headers)
+            return
+        }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 4
+        cfg.timeoutIntervalForResource = 6
+        let session = URLSession(configuration: cfg)
+        var req = URLRequest(url: url)
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
+        session.dataTask(with: req) { data, resp, _ in
+            defer { session.finishTasksAndInvalidate() }
+            var finalURL = url
+            if let d = data, let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                let text = String(decoding: d, as: UTF8.self)
+                for pattern in ["const url\\s*=\\s*\"([^\"]+)\"", "const url\\s*=\\s*'([^']+)'"] {
+                    if let rx = try? NSRegularExpression(pattern: pattern),
+                       let m = rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                       let r = Range(m.range(at: 1), in: text),
+                       let rel = URL(string: String(text[r]), relativeTo: url) {
+                        finalURL = rel.absoluteURL
+                        break
+                    }
+                }
+            }
+            completion(finalURL, headers)
+        }.resume()
+    }
+
+    private func attachPlayer(resolved url: URL, headers: [String: String]) {
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         p.allowsExternalPlayback = true
         // ★ 2026-12-13 秒播两改（主人：「以前播放都是秒播现在很卡 源质量 非常长」）：
         //   ① 不等到"缓冲够了"才开播 —— 默认 true 会死等 CDN 回源，表现为点了半天没画面；
         //   ② 同时旁路预热 m3u8 + 头几个分片（见 warmUpStream），播放器随后拉的是热缓存。
         p.automaticallyWaitsToMinimizeStalling = false
-        Self.warmUpStream(url)
+        Self.warmUpStream(url, headers: headers)
         // 2026-10-01 三修：显式赋值（旧写法只在 >0 时覆盖）——否则上一次遗留的
         // `pendingResume` 会在「切集从头播」时被误用，把新一集跳到旧一集的点位上。
         pendingResume = resumeSeconds > 0 ? resumeSeconds : 0
@@ -2504,7 +2555,7 @@ public final class PlayerViewModel: NSObject, ObservableObject {
     ///  - AVPlayer 没有"先预热再播"的开关，它拉的第一次恒为冷的那一次。
     /// 所以：`play(line:)` 起播的同一刻旁路预热 —— m3u8 → 首个变体的 media 清单 → 前 3 个分片，
     /// 每片只取头部 1.5MB（够触发回源 + 建立热缓存）。失败静默，绝不阻塞、不影响起播。
-    private static func warmUpStream(_ url: URL) {
+    private static func warmUpStream(_ url: URL, headers: [String: String] = [:]) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         _ = Task.detached(priority: .userInitiated) {
             let cfg = URLSessionConfiguration.ephemeral
@@ -2513,9 +2564,12 @@ public final class PlayerViewModel: NSObject, ObservableObject {
             cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
             let session = URLSession(configuration: cfg)
             defer { session.finishTasksAndInvalidate() }
+            let extraHeaders = headers
 
             func body(_ u: URL) async -> String? {
-                guard let (d, r) = try? await session.data(from: u),
+                var req = URLRequest(url: u)
+                for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
+                guard let (d, r) = try? await session.data(for: req),
                       let http = r as? HTTPURLResponse, http.statusCode == 200, !d.isEmpty else { return nil }
                 return String(decoding: d, as: UTF8.self)
             }
@@ -2540,6 +2594,7 @@ public final class PlayerViewModel: NSObject, ObservableObject {
                 for s in segs {
                     group.addTask {
                         var req = URLRequest(url: s)
+                        for (k, v) in extraHeaders { req.setValue(v, forHTTPHeaderField: k) }
                         // 只取头部：分片通常 0.5~2MB，1.5MB 足以让 CDN 完成回源并转入热缓存
                         req.setValue("bytes=0-1572864", forHTTPHeaderField: "Range")
                         _ = try? await session.data(for: req)
