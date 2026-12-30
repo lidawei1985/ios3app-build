@@ -173,10 +173,49 @@ public struct FeedPlay: Codable, Hashable {
         self.defaultURL = defaultURL
     }
 
+    /// 中台把同一线路的多个 CDN 地址用 `|` 拼在一条 `url` 里（实测 37,473 条里 35,971 条的
+    /// `default_url`、71,942 条 `lines.url` 都是 `https://a/index.m3u8|HDTS$https://b/HDTS/index.m3u8|https://c/share/x`）。
+    /// 整串喂给 URL(string:) 非法/404 → 片源自带线路 96% 不可用（只能靠外部聚合源兜底）。
+    /// 拆成逐条地址：token 若为「名$url」取 `$` 后的 url；只留 http 开头、去重。
+    /// 注意：**不改 name/quality** —— `DetailView.hasRealEpisodeList`（v66）把「name 非空」当
+    /// 真实分集的唯一判据，这里若把「HDTS/TC」塞进 name 会把电影多条 CDN 误判成多集。
+    private static func expandPipeURLs(_ raw: String) -> [String] {
+        var out: [String] = []
+        for tk in raw.components(separatedBy: "|") {
+            var t = tk.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { continue }
+            if let r = t.range(of: "$", options: .backwards) {
+                let after = String(t[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if after.lowercased().hasPrefix("http") { t = after }
+            }
+            if t.lowercased().hasPrefix("http"), !out.contains(t) { out.append(t) }
+        }
+        return out
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        lines = try c.decodeIfPresent([Line].self, forKey: .lines)
-        defaultURL = try c.decodeIfPresent(String.self, forKey: .defaultURL)
+        // ★ 2026-12-30 第二处 feed-端侧不匹配（与 default_line 同类、同一个整包解码/不可播后果）：
+        //   lines.url / default_url 的 `|` 拼接（见 expandPipeURLs 注释）。
+        let rawLines = try c.decodeIfPresent([Line].self, forKey: .lines)
+        if let rawLines {
+            var expanded: [Line] = []
+            var seen = Set<String>()
+            for ln in rawLines {
+                for u in Self.expandPipeURLs(ln.url) where !seen.contains(u) {
+                    seen.insert(u)
+                    expanded.append(Line(name: ln.name, url: u, quality: ln.quality))
+                }
+            }
+            lines = expanded.isEmpty ? rawLines : expanded
+        } else {
+            lines = nil
+        }
+        if let du = try c.decodeIfPresent(String.self, forKey: .defaultURL), !du.isEmpty {
+            defaultURL = Self.expandPipeURLs(du).first ?? du
+        } else {
+            defaultURL = nil
+        }
         if let s = try? c.decodeIfPresent(String.self, forKey: .defaultLine) {
             defaultLine = s
         } else if let i = try? c.decodeIfPresent(Int.self, forKey: .defaultLine) {
