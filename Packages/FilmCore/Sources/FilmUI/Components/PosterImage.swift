@@ -262,25 +262,61 @@ public final class PosterLoader {
         maxSide <= 0 ? url + "#full" : url + "#" + String(Int(maxSide))
     }
 
+    // MARK: - 2026-12-30 图床反代（心屋首页卡片海报空白根修）
+    // 背景：儿童线（心屋）feed 的 poster.url 指向 img.picbf.com 等第三方图床，手机/家宽直连
+    // 被 reset（实测 PC curl 0.28s 连接重置），而阿里云机器能直连（1.2s 200）。服务器早就
+    // 有 /tmdb?u= 通用图片反代（带磁盘缓存+长缓存头）与白名单，但端上此前只有详情页演员头像
+    // 走了包装，海报加载器一律直连 → 孩子端整排卡片空白。
+    // 这里在下载入口统一把「已知需要反代」的图床链接改写成 http://120.26.233.93/tmdb?u=<编码后>；
+    // 与服务器 ALLOW 白名单同口径（服务器不认的域名不改写，继续直连，行为不退化）。
+    private static let proxyHostSuffixes: [String] = [
+        "image.tmdb.org", "tmdb.org", "picbf.com", "doubanio.com", "hdslb.com", "aliyuncs.com",
+        "bqimg.com", "360buyimg.com", "kuaikan.com", "meituan.net", "sinaimg.cn", "qpic.cn",
+        "gtimg.com", "byteimg.com", "fengbao", "ffzy", "360zy", "hongniu", "jinyingzy", "hhzyapi",
+        "lziapi", "wujinapi", "okzyw", "zuidazy", "sdzyapi", "maoyanapi", "ppqrq.com",
+        "kuaikanmanhua", "huyajs.com", "guangsuimage.com", "fffgood.com", "bfvp26.com", "bfvp",
+        "imgzy360", "zy360", "zypic", "vodpic", "zyimg", "zyapi", "m3u8pic"
+    ]
+
+    static func hostNeedsProxy(_ host: String) -> Bool {
+        let h = host.lowercased()
+        for s in proxyHostSuffixes where h == s || h.hasSuffix("." + s) || h.contains(s) { return true }
+        return false
+    }
+
+    /// 把原始图片地址包装成自家图片反代（已是反代/服务器不认的域名返回 nil）。
+    static func proxiedImageURLString(_ raw: String) -> String? {
+        if raw.contains("/tmdb?u=") { return nil }
+        guard let host = URL(string: raw)?.host, hostNeedsProxy(host) else { return nil }
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let enc = raw.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        return "http://120.26.233.93/tmdb?u=" + enc
+    }
+
     private func downloadData(_ urlString: String) async -> Data? {
-        guard let url = URL(string: urlString) else { return nil }
+        let raw = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: raw) else { return nil }
         // 2026-10-30 海报 403 根修（两段式 UA）：
         //   CMS 源站图床 img.dytt-tupian.com(28%) / hongniuzyimage.com(11%) 对 Safari UA 直接 403，
         //   实测只有 okhttp UA 200（图床本就是给安卓采集链服务的）。而 10-17 的 Safari UA 是为
         //   另一批挂起域修的，不能一刀切 → 先 okhttp 打头（覆盖 4 成海报域），失败再回落
         //   session 默认（Safari）。两段共 2 次请求，失败域由负缓存 10 分钟挡住重复。
-        let okhttpReq = URLRequest(url: url)
-        do {
-            var req = okhttpReq
-            req.setValue("okhttp/4.9.3", forHTTPHeaderField: "User-Agent")
+        var plan: [(url: URL, ua: String?)] = []
+        if raw.contains("/tmdb?u=") {
+            plan = [(url, nil)]
+        } else if let px = PosterLoader.proxiedImageURLString(raw), let pu = URL(string: px) {
+            // 已知直连被重置的图床：先走反代（服务器回源一次后落盘，之后 30 天秒开）
+            plan = [(pu, nil), (url, "okhttp/4.9.3")]
+        } else {
+            plan = [(url, "okhttp/4.9.3"), (url, nil)]
+        }
+        for step in plan {
+            var req = URLRequest(url: step.url)
+            if let ua = step.ua { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
             if let (data, resp) = try? await session.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty {
                 return data
             }
-        }
-        if let (data, resp) = try? await session.data(from: url),
-           (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty {
-            return data
         }
         return nil
     }
