@@ -188,7 +188,16 @@ public struct FeedPlay: Codable, Hashable {
                 let after = String(t[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if after.lowercased().hasPrefix("http") { t = after }
             }
-            if t.lowercased().hasPrefix("http"), !out.contains(t) { out.append(t) }
+            if t.lowercased().hasPrefix("http") {
+                // 路径常带中文（实测 `/video/xxx/HD中字/index.m3u8`、`/高清/`）——老 iOS 的
+                // URL(string:) 对未编码中文会 nil。这里主动 percent-encode（百分号在 allow 里
+                // → 已有 %xx 不重复编、幂等），确保 URL(string:) 必成。
+                if t.unicodeScalars.contains(where: { $0.value > 127 || $0 == " " }) {
+                    let allow = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;=%")
+                    if let e = t.addingPercentEncoding(withAllowedCharacters: allow) { t = e }
+                }
+                if !out.contains(t) { out.append(t) }
+            }
         }
         return out
     }
