@@ -187,6 +187,7 @@ public final class CatalogStore: ObservableObject {
         //   （主人真机实测「第一主视觉海报还是没变，还是原来那些」= 死侍与金刚狼那批）。
         //   这里独立拉一次 home.json（轻量，只要 posters；失败不打扰首屏），把主视觉池真正填上。
         await refreshHeroPool()
+        LiveDiag.write("HERO 池结果 n=\(heroFromHome.count)")
         await syncAll()          // 后台全量（版本闸门内建，内容未变不再重拉）
         stage("boot done (syncAll returned)", catalog.items.count)
 
@@ -338,9 +339,13 @@ public final class CatalogStore: ObservableObject {
             let mapped = posters.map { byID[$0.dedupId] ?? $0 }
             if !mapped.isEmpty {
                 heroFromHome = mapped
+                LiveDiag.write("HERO 池更新 n=\(mapped.count) 首=\(mapped.prefix(3).map { $0.title }.joined(separator: "|"))")
                 FilmLog.i("HERO pool updated: n=\(mapped.count)")
+            } else {
+                LiveDiag.write("HERO 池空 posters=\(posters.count)")
             }
         } catch {
+            LiveDiag.write("HERO 池失败 err=\(error.localizedDescription)")
             FilmLog.w("HERO pool failed: \(error.localizedDescription)")
         }
     }

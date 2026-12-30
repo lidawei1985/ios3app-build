@@ -160,6 +160,32 @@ public struct FeedPlay: Codable, Hashable {
         case lines, defaultLine
         case defaultURL = "defaultUrl"
     }
+
+    // ★ 2026-12-30 根修（主视觉永远是包内老图 / 远端分片新库拉不到）：
+    //   生产 feed（home.json 与 p*.json 全部条目）把 `default_line` 发成 **数字**
+    //   （实测 home 60+500 条、p1 500 条全是 int 0），而模型是 String? →
+    //   JSONDecoder 抛 typeMismatch → fetchHome() / fetchPart() 整包解码失败：
+    //   主视觉池永远填不上（heroFromHome 恒空）、syncAll 分片也全失败（目录永远停在包内条目）。
+    //   这里兼容两种形态：数字 → 转字符串；字符串 → 原样；null/缺失 → nil。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lines = try c.decodeIfPresent([Line].self, forKey: .lines)
+        defaultURL = try c.decodeIfPresent(String.self, forKey: .defaultURL)
+        if let s = try? c.decodeIfPresent(String.self, forKey: .defaultLine) {
+            defaultLine = s
+        } else if let i = try? c.decodeIfPresent(Int.self, forKey: .defaultLine) {
+            defaultLine = String(i)
+        } else {
+            defaultLine = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(lines, forKey: .lines)
+        try c.encodeIfPresent(defaultLine, forKey: .defaultLine)
+        try c.encodeIfPresent(defaultURL, forKey: .defaultURL)
+    }
 }
 
 // MARK: - manifest / 分片 / home 契约
