@@ -181,6 +181,12 @@ public final class CatalogStore: ObservableObject {
         if phase != .ready, catalog.items.isEmpty {
             await bootFromHome()
         }
+        // ④.5 主视觉候选池（2026-12-30 根修）：
+        //   12-29 版把 heroFromHome 的赋值只写在 bootFromHome() 里，而 boot() 的 ①内嵌主件 早已把
+        //   phase 置成 .ready → ④ 永不执行 → heroFromHome 恒空 → pickHero 永远回落包内固定 25 张
+        //   （主人真机实测「第一主视觉海报还是没变，还是原来那些」= 死侍与金刚狼那批）。
+        //   这里独立拉一次 home.json（轻量，只要 posters；失败不打扰首屏），把主视觉池真正填上。
+        await refreshHeroPool()
         await syncAll()          // 后台全量（版本闸门内建，内容未变不再重拉）
         stage("boot done (syncAll returned)", catalog.items.count)
 
@@ -316,6 +322,26 @@ public final class CatalogStore: ObservableObject {
                 phase = .ready   // 已有旧缓存：降级可用，不白屏
             }
             FilmLog.w("BOOT home failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// 主视觉候选池（2026-12-30）：只拉 home.json 的 `posters`（云端每日热榜乱序池），
+    /// 与当前目录按 dedupId 对齐后写入 `heroFromHome`；目录里还没有的（新片未同步）用海报自带字段兜底。
+    /// 失败静默（保持旧值/空值，pickHero 自会回落包内固定高清池，不影响首屏）。
+    private func refreshHeroPool() async {
+        guard heroFromHome.isEmpty else { return }
+        do {
+            let home = try await client.fetchHome(mode: profile.mode)
+            let posters = home.posters ?? []
+            guard !posters.isEmpty else { return }
+            let byID = Dictionary(uniqueKeysWithValues: catalog.items.map { ($0.dedupId, $0) })
+            let mapped = posters.map { byID[$0.dedupId] ?? $0 }
+            if !mapped.isEmpty {
+                heroFromHome = mapped
+                FilmLog.i("HERO pool updated: n=\(mapped.count)")
+            }
+        } catch {
+            FilmLog.w("HERO pool failed: \(error.localizedDescription)")
         }
     }
 

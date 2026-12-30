@@ -285,6 +285,11 @@ public struct HomeView: View {
             rebuildNavGroups()
             Task { await rebuildShelves() }
         }
+        // 2026-12-30：主视觉候选池（home.json.posters）异步到达后要重算货架 —— 旧实现只监听 $catalog，
+        // heroFromHome 晚到（boot 里独立拉取）时首页不会重建 → 永远显示包内固定 25 张老门面。
+        .onReceive(store.$heroFromHome) { _ in
+            Task { await rebuildShelves() }
+        }
         .onAppear {
             rebuildNavGroups()
             // v77：先把**上次的磁盘缓存**读出来上屏（纯读盘 + 解码，几十毫秒；不碰全量计算）。
@@ -642,8 +647,11 @@ public struct HomeView: View {
             let newHot = byHeat.filter { HomePolicy.effectiveYear($0, cur: year) >= year }
             let prevHot = byHeat.filter { HomePolicy.effectiveYear($0, cur: year) < year }
             // 始终有新片：当年高热度新片保底 10 席（热榜头部里随机换脸，不钉死同一批）；
-            // 其余 5 席由近两年热榜补齐。第一帧恒为「当年热度最高的新片」——
-            // 一打开首页就知道最新最热的新片新剧在播什么。
+            // 其余 5 席由近两年热榜补齐。
+            // ★ 2026-12-30（主人真机复测「第一主视觉海报还是没变」）：12-29 版把「当年最热第一名」
+            //   **钉死在第 0 位**（newHot.first 每次强制 insert 回首位）→ 无论怎么随机，第一帧永远同一部。
+            //   现改为：门面第一帧也从「当年热榜头部 8 张」里随机抽（每次冷启都可能换），
+            //   不再有永久门面脸；整排 15 张仍全部来自热榜 + 高清可播硬闸门。
             var newPicked = Array(newHot.prefix(30))
             newPicked.shuffle()
             var picked = Array(newPicked.prefix(10))
@@ -652,9 +660,10 @@ public struct HomeView: View {
             picked += prevPicked
             // 动态池不足 15 张才回退包内固定高清池（同样只收高清可播，绝不用糊图凑数）
             if picked.count < 15 { picked += heroRank(heroHD) }
-            if let topNew = newHot.first, picked.contains(where: { $0.dedupId == topNew.dedupId }) {
-                picked.removeAll { $0.dedupId == topNew.dedupId }
-                picked.insert(topNew, at: 0)
+            let headPool = Array(newHot.prefix(8))
+            if let head = headPool.randomElement() {
+                picked.removeAll { $0.dedupId == head.dedupId }
+                picked.insert(head, at: 0)
             }
             return picked
         }

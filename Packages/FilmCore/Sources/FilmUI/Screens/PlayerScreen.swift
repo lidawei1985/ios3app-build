@@ -2525,7 +2525,13 @@ public final class PlayerViewModel: NSObject, ObservableObject {
         // ★ 2026-12-13 秒播两改（主人：「以前播放都是秒播现在很卡 源质量 非常长」）：
         //   ① 不等到"缓冲够了"才开播 —— 默认 true 会死等 CDN 回源，表现为点了半天没画面；
         //   ② 同时旁路预热 m3u8 + 头几个分片（见 warmUpStream），播放器随后拉的是热缓存。
-        p.automaticallyWaitsToMinimizeStalling = false
+        // ★ 2026-12-30 真机回归（主人：「好几个源播放都没反应」）：12-13 为了「秒播」把这里设成 false，
+        //   真机（iOS 27.2.1）实测反而**卡死在 00:00**：mediaplaybackd 分片全 200、流量也下来了
+        //   （一次 33MB），但 AVPlayer 停在 waitingToPlayAtSpecifiedRate 不出画面、item 永不 ready、
+        //   时长恒 0，看门狗 18s 重连 ×N 也救不回（iOS 关了自动等待后缓冲不足会直接把 rate 拉 0，
+        //   网络恢复了也不会自己恢复）。恢复系统默认的自动等待（true）——「不干等」改由
+        //   warmUpStream 预热分片来做（那条路不依赖关闭自动等待）。
+        p.automaticallyWaitsToMinimizeStalling = true
         Self.warmUpStream(url, headers: headers)
         // 2026-10-01 三修：显式赋值（旧写法只在 >0 时覆盖）——否则上一次遗留的
         // `pendingResume` 会在「切集从头播」时被误用，把新一集跳到旧一集的点位上。
@@ -2662,8 +2668,14 @@ public final class PlayerViewModel: NSObject, ObservableObject {
                             self.seekToResume(it, seconds: self.pendingResume, attempt: 0)
                         }
                     }
+                    // 2026-12-30：起播诊断进黑匣子（os_log 在 LC guest 里抓不到；上次卡 00:00 只能靠系统日志猜）
+                    if it.status == .readyToPlay {
+                        LiveDiag.write("播放·item READY \(item.title) line=\(self.currentLine) 耗时=\(Int(-self.startedAt.timeIntervalSinceNow))s")
+                    }
                     guard it.status == .failed else { return }
-                    filmLog.error("player: item FAILED err=\(it.error?.localizedDescription ?? "nil") url=\(it.asset as? AVURLAsset != nil ? "ok" : "?")")
+                    let eloss = it.error?.localizedDescription ?? "nil"
+                    LiveDiag.write("播放·item FAILED \(item.title) line=\(self.currentLine) err=\(eloss)")
+                    filmLog.error("player: item FAILED err=\(eloss) url=\(it.asset as? AVURLAsset != nil ? "ok" : "?")")
                     self.isBuffering = false
                     self.handlePlaybackFailure()
                 }
@@ -2686,6 +2698,10 @@ public final class PlayerViewModel: NSObject, ObservableObject {
         observers.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             Task { @MainActor in
                 self?.isPlaying = (p.timeControlStatus == .playing)
+                if let s = self {
+                    let st = p.timeControlStatus == .playing ? "playing" : (p.timeControlStatus == .waitingToPlayAtSpecifiedRate ? "waiting" : "paused")
+                    LiveDiag.write("播放·状态 \(st) rate=\(String(format: "%.1f", p.rate)) t=\(Int(s.currentTime))s itemStatus=\(s.player?.currentItem?.status.rawValue ?? -1)")
+                }
                 // 缓冲态唯一真源：waiting = 转圈，playing/paused = 收起
                 //（此前 isBuffering 只在 play() 置 true 无人复位，导致"缓冲中"永久卡屏）
                 self?.isBuffering = (p.timeControlStatus == .waitingToPlayAtSpecifiedRate)
