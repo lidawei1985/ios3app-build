@@ -275,7 +275,9 @@ public final class PosterLoader {
         "gtimg.com", "byteimg.com", "fengbao", "ffzy", "360zy", "hongniu", "jinyingzy", "hhzyapi",
         "lziapi", "wujinapi", "okzyw", "zuidazy", "sdzyapi", "maoyanapi", "ppqrq.com",
         "kuaikanmanhua", "huyajs.com", "guangsuimage.com", "fffgood.com", "bfvp26.com", "bfvp",
-        "imgzy360", "zy360", "zypic", "vodpic", "zyimg", "zyapi", "m3u8pic"
+        "imgzy360", "zy360", "zypic", "vodpic", "zyimg", "zyapi", "m3u8pic",
+        // 2026-12-30 心屋实测：这 4 个图床本地 DNS 被污染（直连 0.02s 失败），服务器走 DoH 直连可 200
+        "tyyswimg1.com", "tyyswimg2.com", "lb260908.top", "suboimage.com"
     ]
 
     static func hostNeedsProxy(_ host: String) -> Bool {
