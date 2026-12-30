@@ -2482,16 +2482,22 @@ public final class PlayerViewModel: NSObject, ObservableObject {
     /// 把 `/share/` 分享页解析成真实 m3u8，并为 AVPlayer 准备浏览器请求头。
     private static func prepareStream(_ url: URL,
                                       completion: @escaping (URL, [String: String]) -> Void) {
+        // ★ 2026-12-30 第二处回归（主人提示「上次动过播放器」+ 查证）：12-29 为 /share/ 加的
+        //   "给所有线路都注入 UA/Referer" 是错的 —— 普通直链线路（360 等）在 12-29 之前一直是裸
+        //   AVPlayer(url:) 能播；12-29 起被套上 AVURLAssetHTTPHeaderFieldsKey（WebKit 私有 key，
+        //   官方不保证下发到 变体清单 / 分片 / AES key 子请求；社区有"只有首个 m3u8 带 header、
+        //   分片丢 header → 黑屏"的实例）。按 Apple 文档，这类子请求该由官方 key/资源代理处理。
+        //   这里只给 /share/ 分享页线路注入；普通线路 headers 传空 → attachPlayer 走回裸 AVPlayer(url:)。
+        let isShare = url.path.lowercased().contains("/share/")
+        guard isShare else {
+            completion(url, [:])
+            return
+        }
         let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         var headers = ["User-Agent": ua]
-        let isShare = url.path.lowercased().contains("/share/")
-        if let host = url.host {
+        if url.host != nil {
             // 分享页线路的 WAF 认页面级 Referer（实测：根路径/裸请求 403，分享页 URL 才放行）
-            headers["Referer"] = isShare ? url.absoluteString : "https://" + host + "/"
-        }
-        guard isShare else {
-            completion(url, headers)
-            return
+            headers["Referer"] = url.absoluteString
         }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 4
@@ -2519,8 +2525,15 @@ public final class PlayerViewModel: NSObject, ObservableObject {
     }
 
     private func attachPlayer(resolved url: URL, headers: [String: String]) {
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        // 普通直链线路（headers 空）走回 12-29 之前的裸 AVPlayer(url:) 老路；
+        // 只有 /share/ 分享页线路才带浏览器头（私有 key 只在这条线路上用）。
+        let p: AVPlayer
+        if headers.isEmpty {
+            p = AVPlayer(url: url)
+        } else {
+            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        }
         p.allowsExternalPlayback = true
         // ★ 2026-12-13 秒播两改（主人：「以前播放都是秒播现在很卡 源质量 非常长」）：
         //   ① 不等到"缓冲够了"才开播 —— 默认 true 会死等 CDN 回源，表现为点了半天没画面；
