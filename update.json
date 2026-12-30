@@ -1,14 +1,14 @@
 {
-  "stamp": "a6d237dbf02b",
+  "stamp": "64e903608da9",
   "version": "v2026.12.30",
   "title": "\u661f\u5e55 / \u5fc3\u5c4b 2026.12.30 \u66f4\u65b0",
-  "note": "sync: align remote tree with local HEAD (fix(build): \u64ad\u653e\u8bca\u65ad\u65e5\u5fd7\u95ed\u5305\u91cc item \u663e\u5f0f self\uff08\u4fee 652fc66 \u7f16\u8bd1\u5931\u8d25\uff09)",
-  "notes": "\u30102026.12.30 \u66f4\u65b0\u8be6\u60c5\u3011\nsync: align remote tree with local HEAD (fix(build): \u64ad\u653e\u8bca\u65ad\u65e5\u5fd7\u95ed\u5305\u91cc item \u663e\u5f0f self\uff08\u4fee 652fc66 \u7f16\u8bd1\u5931\u8d25\uff09)\n\n\u672c\u7248\u5305\u542b\uff1a\u6f14\u5458\u5934\u50cf\u6062\u590d\u9ad8\u6e05\u3001\u70b9\u64ad\u6e90\u5bb6\u5bbd\u5feb\u6e90\u4f18\u5148\u3001\u4e3b\u89c6\u89c9\u6309\u70ed\u5ea6\u6362\u7247\u3001\u65e0\u611f\u66f4\u65b0\u4e0e\u66f4\u65b0\u8fdb\u5ea6\u63d0\u793a\u3002",
+  "note": "sync: align remote tree with local HEAD (fix(play): \u666e\u901a\u76f4\u94fe\u7ebf\u8def\u6062\u590d\u88f8 AVPlayer(url:)\uff0c\u4ec5 /share/ \u7ebf\u8def\u6ce8\u5165 UA/Referer\uff0812-29 \u7ed9\u5168\u7ebf\u8def\u5957 AVURLAssetHTTPHeaderFieldsKey \u79c1\u6709 key \u662f\u7b2c\u4e8c\u5904\u64ad\u653e\u56de\u5f52\uff09)",
+  "notes": "\u30102026.12.30 \u66f4\u65b0\u8be6\u60c5\u3011\nsync: align remote tree with local HEAD (fix(play): \u666e\u901a\u76f4\u94fe\u7ebf\u8def\u6062\u590d\u88f8 AVPlayer(url:)\uff0c\u4ec5 /share/ \u7ebf\u8def\u6ce8\u5165 UA/Referer\uff0812-29 \u7ed9\u5168\u7ebf\u8def\u5957 AVURLAssetHTTPHeaderFieldsKey \u79c1\u6709 key \u662f\u7b2c\u4e8c\u5904\u64ad\u653e\u56de\u5f52\uff09)\n\n\u672c\u7248\u5305\u542b\uff1a\u6f14\u5458\u5934\u50cf\u6062\u590d\u9ad8\u6e05\u3001\u70b9\u64ad\u6e90\u5bb6\u5bbd\u5feb\u6e90\u4f18\u5148\u3001\u4e3b\u89c6\u89c9\u6309\u70ed\u5ea6\u6362\u7247\u3001\u65e0\u611f\u66f4\u65b0\u4e0e\u66f4\u65b0\u8fdb\u5ea6\u63d0\u793a\u3002",
   "sizes": {
     "xingmu": 0,
     "xinwu": 0
   },
-  "builtAt": "2026-12-30T05:31:08Z",
+  "builtAt": "2026-12-30T05:47:42Z",
   "apps": {
     "xingmu": {
       "asset": "XingmuISO.ipa"
