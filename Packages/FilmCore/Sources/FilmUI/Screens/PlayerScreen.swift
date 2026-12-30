@@ -2670,11 +2670,11 @@ public final class PlayerViewModel: NSObject, ObservableObject {
                     }
                     // 2026-12-30：起播诊断进黑匣子（os_log 在 LC guest 里抓不到；上次卡 00:00 只能靠系统日志猜）
                     if it.status == .readyToPlay {
-                        LiveDiag.write("播放·item READY \(item.title) line=\(self.currentLine) 耗时=\(Int(-self.startedAt.timeIntervalSinceNow))s")
+                        LiveDiag.write("播放·item READY \(self.item.title) line=\(self.currentLine) 耗时=\(Int(-self.startedAt.timeIntervalSinceNow))s")
                     }
                     guard it.status == .failed else { return }
                     let eloss = it.error?.localizedDescription ?? "nil"
-                    LiveDiag.write("播放·item FAILED \(item.title) line=\(self.currentLine) err=\(eloss)")
+                    LiveDiag.write("播放·item FAILED \(self.item.title) line=\(self.currentLine) err=\(eloss)")
                     filmLog.error("player: item FAILED err=\(eloss) url=\(it.asset as? AVURLAsset != nil ? "ok" : "?")")
                     self.isBuffering = false
                     self.handlePlaybackFailure()
