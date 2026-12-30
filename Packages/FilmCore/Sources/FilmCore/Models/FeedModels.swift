@@ -167,6 +167,12 @@ public struct FeedPlay: Codable, Hashable {
     //   JSONDecoder 抛 typeMismatch → fetchHome() / fetchPart() 整包解码失败：
     //   主视觉池永远填不上（heroFromHome 恒空）、syncAll 分片也全失败（目录永远停在包内条目）。
     //   这里兼容两种形态：数字 → 转字符串；字符串 → 原样；null/缺失 → nil。
+    public init(lines: [Line]?, defaultLine: String?, defaultURL: String?) {
+        self.lines = lines
+        self.defaultLine = defaultLine
+        self.defaultURL = defaultURL
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         lines = try c.decodeIfPresent([Line].self, forKey: .lines)
