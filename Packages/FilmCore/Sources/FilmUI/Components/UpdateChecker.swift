@@ -195,6 +195,10 @@ public final class UpdateChecker: ObservableObject {
             if let newPrefix = picked.winnerPrefix, newPrefix != cached {
                 cachedMirrorPrefix = newPrefix
             }
+            // 2027-01-02：/ota 自建直链实测 13~16MB/s；按选中的通道给进度估算真实吞吐，
+            // 不再让 36MB 包以 500KB/s 慢爬约 70 秒才摸到 99%。
+            let isInfraOTA = picked.url.absoluteString.hasPrefix(Self.infraBase + "/ota/")
+            let estSpeedKB = isInfraOTA ? 12_800.0 : 500.0
             let encoded = picked.url.absoluteString
                 .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? picked.url.absoluteString
             let lc = URL(string: "\(lcScheme)://install?url=\(encoded)")
@@ -202,7 +206,7 @@ public final class UpdateChecker: ObservableObject {
                 _ = await UIApplication.shared.open(lc)
                 let size = remoteSizeBytes > 0 ? Double(remoteSizeBytes)
                     : (asset.contains("Xinwu") ? 31_853_709 : 36_495_249)
-                startInstallTicker(totalBytes: size)
+                startInstallTicker(totalBytes: size, speedKB: estSpeedKB)
                 releaseNote = "已唤起 LiveContainer 后台下载安装，完成后自动打开新版（数据保留）。"
             } else {
                 // 绝不跳网页：只记状态，主人可去 LiveContainer 里手动导入
@@ -215,12 +219,12 @@ public final class UpdateChecker: ObservableObject {
     /// 安装进度计时（真实已等待时间 + 按国内镜像实测吞吐估算的百分比/剩余时间）。
     /// iOS 不允许 App 读取 LiveContainer 的下载字节数，所以显示「预计」而非伪造精确值；
     /// 加上顶部更新条的版本详情与阶段文案，主人一眼就知道"在更新、到哪一步、还要多久"。
-    private func startInstallTicker(totalBytes: Double) {
+    private func startInstallTicker(totalBytes: Double, speedKB: Double = 500.0) {
         tickerTask?.cancel()
         installStartedAt = Date()
         progress = .startingDownload
         tickerTask = Task { @MainActor in
-            let speedKB = 500.0                 // 国内镜像保守吞吐（实测 /ota ~13MB/s，此处仅作展示）
+            // speedKB 由选中下载通道决定：/ota ~12.8MB/s，外部镜像保守 500KB/s。
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let start = self.installStartedAt else { continue }
