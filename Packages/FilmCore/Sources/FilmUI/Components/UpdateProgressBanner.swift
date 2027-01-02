@@ -137,7 +137,7 @@ struct UpdateProgressBanner: View {
             if eta > 0 {
                 return "LiveContainer 下载安装中 · 预计约 \(eta) 秒（iOS 不允许读取宿主精确进度，此为按网速估算）"
             }
-            return "LiveContainer 正在签名安装，即将完成…"
+            return "LiveContainer 正在安装，若超过 2 分钟未变请点「重新唤起安装」或在 LiveContainer 内手动导入"
         case .done:
             return "安装已发起，重启 App 即可用上新版"
         case .failed(let msg):

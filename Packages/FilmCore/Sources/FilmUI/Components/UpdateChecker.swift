@@ -220,16 +220,23 @@ public final class UpdateChecker: ObservableObject {
         installStartedAt = Date()
         progress = .startingDownload
         tickerTask = Task { @MainActor in
-            let speedKB = 500.0                 // 国内镜像保守吞吐（实测 gh-proxy ~700KB/s）
+            let speedKB = 500.0                 // 国内镜像保守吞吐（实测 /ota ~13MB/s，此处仅作展示）
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let start = self.installStartedAt else { continue }
                 let elapsed = Date().timeIntervalSince(start)
+                // 2027-01-02：旧版按 500KB/s 跑到 99% 就 break 并永久显示「即将完成」，
+                // 掩盖了 LiveContainer 单任务模式拦截 install URL / 下载慢导致的真实失败。
+                // 现在超过 120s 仍无完成信号就明确报失败，给出可执行的排障指引。
+                if elapsed > 120 {
+                    self.progress = .failed("LiveContainer 未在 2 分钟内完成安装。请确认已开启「多任务 → 默认以多任务模式启动 + 重定向 URL 到 LiveContainer」，或在 LiveContainer 内手动导入更新包。")
+                    self.tickerTask?.cancel()
+                    return
+                }
                 let done = min(totalBytes, elapsed * speedKB * 1024)
                 let pct = min(99.0, done / max(totalBytes, 1) * 100)
                 let eta = max(0, Int((totalBytes - done) / (speedKB * 1024)))
                 self.progress = .installing(percent: pct, etaSeconds: eta)
-                if pct >= 99 { break }
             }
         }
     }
@@ -263,11 +270,13 @@ public final class UpdateChecker: ObservableObject {
     /// 返回值带 `winnerPrefix` 供调用方记忆，下次直达、点下秒响应。
     static func fastestDirectURL(asset: String, cachedPrefix: String = "") async -> (url: URL, winnerPrefix: String?) {
         let rel = URL(string: "https://github.com/\(repo)/releases/download/\(releaseTag)/\(asset)")!
-        // ⓪ 上次赢家直达（2.5s 快速探活）：命中就立刻唤起 LC，不再让用户等 8 秒竞速
-        if !cachedPrefix.isEmpty,
-           let u = URL(string: cachedPrefix + rel.absoluteString),
-           await Self.probe(u, timeout: 2.5) != nil {
-            return (u, cachedPrefix)
+        // ⓪ 自建服务器 /ota 直链（2027-01-02 根修「更新永远卡 99%」）：
+        //    与 GitHub Release 哈希一致，国内 13~16MB/s、支持 Range，probe 1KB 约 0.4s；
+        //    且是干净的单段 HTTP URL（不含 `https://` 嵌在路径里的镜像拼接形式，
+        //    LiveContainer 的 installFromUrl 对后者不触发下载）。不再走缓存镜像前缀。
+        if let ota = URL(string: "\(Self.infraBase)/ota/\(asset)"),
+           await Self.probe(ota, timeout: 3) != nil {
+            return (ota, nil)
         }
         // ⛔ 这里**绝不能**再放 ""（官方直链）：首字节快、吞吐极慢，会把竞速带沟里。
         let mirrors: [String] = [
